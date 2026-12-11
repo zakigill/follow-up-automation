@@ -13,6 +13,7 @@ from flask import Flask, jsonify, render_template, request
 import chase
 import composer
 import skip_store
+import task_store
 from sources import calendar as gcal
 from sources import gmail
 
@@ -49,6 +50,39 @@ def api_chase():
     except Exception as err:
         app.logger.exception("Failed to build chase list")
         return jsonify({"error": f"{type(err).__name__}: {err}"}), 502
+
+
+@app.route("/api/chase/tasks", methods=["POST"])
+def api_chase_add_task():
+    """Add a Chase task, saved in the app (data/chase_tasks.json), not in Scout.
+
+    Body: {"text", "card_name", "channel": "email"|"linkedin", "card_type"?: "org"|"person",
+           "due_date"?: "YYYY-MM-DD", "contact_emails"?: [..], "company_domain"?, "notes"?}
+    """
+    body = _json_body()
+    if body is None:
+        return jsonify({"error": "Expected a JSON body."}), 415
+    try:
+        return jsonify({"ok": True, "task": task_store.add_task(body)})
+    except task_store.TaskError as err:
+        return jsonify({"error": str(err)}), 400
+
+
+@app.route("/api/chase/tasks/done", methods=["POST"])
+def api_chase_task_done():
+    """Mark an app-added task done (removes it). Scout tasks can't be changed yet.
+
+    Body: {"task_id": "app-..."}
+    """
+    body = _json_body()
+    if body is None:
+        return jsonify({"error": "Expected a JSON body."}), 415
+    task_id = body.get("task_id")
+    if not task_store.is_app_task_id(task_id):
+        return jsonify({"error": "Only tasks added in this app can be marked done here."}), 400
+    if not task_store.complete_task(task_id):
+        return jsonify({"error": "That task wasn't found. Refresh and try again."}), 404
+    return jsonify({"ok": True, "task_id": task_id})
 
 
 def _json_body():
@@ -117,6 +151,52 @@ def api_drafts():
         return jsonify({"error": str(err)}), 400
     except Exception as err:
         app.logger.exception("Draft creation failed")
+        return jsonify({"error": f"{type(err).__name__}: {err}"}), 502
+
+
+@app.route("/api/calendar/free-slots")
+def api_calendar_free_slots():
+    """Free call slots (zaki-availability rules), tomorrow to end of next week by default.
+
+    Optional ?start=YYYY-MM-DD&end=YYYY-MM-DD (at most 31 days).
+    """
+    from datetime import date as _date
+    try:
+        start = _date.fromisoformat(request.args["start"]) if request.args.get("start") else None
+        end = _date.fromisoformat(request.args["end"]) if request.args.get("end") else None
+    except ValueError:
+        return jsonify({"error": "start and end must be dates (YYYY-MM-DD)."}), 400
+    if (start is None) != (end is None):
+        return jsonify({"error": "Give both start and end, or neither."}), 400
+    if start and (end < start or (end - start).days > 31):
+        return jsonify({"error": "end must be on or after start, within 31 days."}), 400
+    try:
+        return jsonify(gcal.get_free_slots(start, end))
+    except gmail.GmailSetupError as err:
+        return jsonify({"error": str(err)}), 400
+    except Exception as err:
+        app.logger.exception("Free slots failed")
+        return jsonify({"error": f"{type(err).__name__}: {err}"}), 502
+
+
+@app.route("/api/calendar/invite-context")
+def api_calendar_invite_context():
+    """Suggested attendees and title for an invite about a thread or a Chase task.
+
+    ?thread_id=... and/or ?task_id=...  ->  {title, attendees: [..], description}
+    """
+    thread_id = request.args.get("thread_id") or None
+    task_id = request.args.get("task_id") or None
+    if thread_id is not None and not skip_store.is_valid_id(thread_id):
+        return jsonify({"error": "Invalid thread_id."}), 400
+    if task_id is not None and len(task_id) > 100:
+        return jsonify({"error": "Invalid task_id."}), 400
+    try:
+        return jsonify(composer.invite_context(thread_id=thread_id, task_id=task_id))
+    except (composer.ComposeError, gmail.GmailSetupError) as err:
+        return jsonify({"error": str(err)}), 400
+    except Exception as err:
+        app.logger.exception("Invite context failed")
         return jsonify({"error": f"{type(err).__name__}: {err}"}), 502
 
 

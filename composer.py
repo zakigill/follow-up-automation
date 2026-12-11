@@ -19,7 +19,8 @@ from datetime import datetime
 import anthropic
 
 from sources import calendar as gcal
-from sources import gmail, scout
+import chase
+from sources import gmail
 
 MODEL = "claude-sonnet-5-5"
 EFFORT = "medium"
@@ -135,6 +136,38 @@ def _availability_block() -> str:
     return "\n".join(lines)
 
 
+def invite_context(thread_id: str | None = None, task_id: str | None = None) -> dict:
+    """Suggested invite for a thread and/or Chase task. No Claude call; nothing is created.
+
+    {title, attendees: [email, ...], description}
+    Attendees: the thread's other participants, then the task's contact emails.
+    """
+    task = None
+    if task_id:
+        task = next((t for t in chase.all_tasks() if t["task_id"] == task_id), None)
+        if task is None:
+            raise ComposeError("That task wasn't found. Refresh and try again.")
+    thread = gmail.get_thread_context(thread_id) if thread_id else None
+    own = gmail.own_address().lower()
+
+    attendees: list[str] = []
+    for addr in ([p["email"] for p in thread["participants"]] if thread else []) + \
+                (task.get("contact_emails", []) if task else []):
+        addr = addr.lower()
+        if addr != own and addr not in attendees and _EMAIL_RE.fullmatch(addr) \
+                and not re.match(r"(no-?reply|do-?not-?reply|calendar-notification|notifications?)@", addr):
+            attendees.append(addr)
+
+    if task:
+        who = task["card_name"]
+    elif thread and thread["participants"]:
+        first = thread["participants"][0]
+        who = first["name"] or first["email"]
+    else:
+        who = ""
+    return {"title": f"Scout <> {who}" if who else "", "attendees": attendees, "description": ""}
+
+
 def compose(instruction: str, thread_id: str | None = None, task_id: str | None = None) -> dict:
     """Draft an email from the instruction plus thread/task/availability context.
 
@@ -147,7 +180,7 @@ def compose(instruction: str, thread_id: str | None = None, task_id: str | None 
 
     task = None
     if task_id:
-        task = next((t for t in scout.get_followup_tasks() if t["task_id"] == task_id), None)
+        task = next((t for t in chase.all_tasks() if t["task_id"] == task_id), None)
         if task is None:
             raise ComposeError("That Scout task wasn't found. Refresh and try again.")
 

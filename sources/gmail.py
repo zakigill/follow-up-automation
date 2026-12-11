@@ -3,7 +3,7 @@
 Google sign-in lives in sources/google_auth.py. Reading needs gmail.readonly;
 creating drafts needs gmail.compose. The app never sends email.
 
-Run on its own from the project root to print the 10 newest threads you owe a reply on:
+Run on its own from the project root to print up to 10 threads you owe a reply on (longest waiting first):
     python -m sources.gmail
 """
 
@@ -13,6 +13,8 @@ import base64
 import html
 import re
 import sys
+import threading
+import time
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import getaddresses
@@ -51,6 +53,10 @@ def _header(headers: list[dict], name: str) -> str:
     return ""
 
 
+# Headers read for every thread message (metadata format).
+METADATA_HEADERS = ["From", "To", "Cc", "Subject", "Date", "List-Unsubscribe",
+                    "Sender", "Content-Type", "Content-Class", "Auto-Submitted"]
+
 # Gmail category labels treated as bulk mail.
 BULK_LABELS = {"CATEGORY_PROMOTIONS", "CATEGORY_UPDATES"}
 
@@ -58,6 +64,11 @@ BULK_LABELS = {"CATEGORY_PROMOTIONS", "CATEGORY_UPDATES"}
 # they're fetched, so we page until `limit` survive; this cap stops a
 # newsletter-heavy inbox from turning one click into hundreds of API calls.
 MAX_THREADS_SCANNED = 100
+
+# Owe a reply has no age limit and is sorted oldest first, so it must look at
+# the whole inbox, not just the newest threads. Inboxes bigger than this are
+# cut at their newest OWED_MAX_SCANNED threads (about 10 quota units each).
+OWED_MAX_SCANNED = 500
 
 
 # Consumer mailbox providers: the domain says nothing about the company.
@@ -170,39 +181,149 @@ def _is_bulk(message: dict) -> bool:
     return bool(_header(headers, "List-Unsubscribe"))
 
 
-def _is_from_me(message: dict) -> bool:
-    """Gmail labels everything the user sent (from any alias) SENT."""
-    return "SENT" in message.get("labelIds", [])
+# Calendar mail: invitations, updates, cancellations and guests' responses.
+# Google Calendar sends all of these (and "email guests" messages) with this
+# sender; Outlook responses only carry a subject prefix.
+CALENDAR_SENDER = "calendar-notification@google.com"
+_CALENDAR_SUBJECT_RE = re.compile(
+    r"^\s*(accepted|declined|tentatively accepted|tentative|canceled|cancelled|canceled event|cancelled event"
+    r"|new time proposed|proposed new time|updated invitation|invitation)( with note)?\s*:",
+    re.IGNORECASE,
+)
+
+
+def _is_calendar(message: dict) -> bool:
+    """True for calendar invitations, updates, cancellations and responses."""
+    headers = message.get("payload", {}).get("headers", [])
+    senders = (_header(headers, "Sender") + " " + _header(headers, "From")).lower()
+    if CALENDAR_SENDER in senders:
+        return True
+    if _header(headers, "Content-Type").lower().startswith("text/calendar"):
+        return True
+    if "calendarmessage" in _header(headers, "Content-Class").lower():
+        return True
+    subject = _header(headers, "Subject")
+    # "Invitation:" alone is only trusted from Google Calendar (above): people
+    # write ordinary emails titled "Invitation: ...". Responses are distinctive.
+    return bool(_CALENDAR_SUBJECT_RE.match(subject)) and not re.match(r"(?i)^\s*invitation\s*:", subject)
+
+
+def _is_from_me(message: dict, own_address: str = "") -> bool:
+    """True if the user sent this message.
+
+    Gmail labels everything the user sent (from any alias) SENT; the From
+    address matching the profile address catches the rest.
+    """
+    if "SENT" in message.get("labelIds", []):
+        return True
+    if not own_address:
+        return False
+    headers = message.get("payload", {}).get("headers", [])
+    return any(addr.lower() == own_address.lower()
+               for _name, addr in getaddresses([_header(headers, "From")]))
 
 
 _ADDR_SAFE = re.compile(r"^[A-Za-z0-9._%+\-@]+$")
 
 
-def _get_threads(service, thread_ids: list[str]) -> dict[str, dict]:
-    """Fetch several threads' metadata in one batched HTTP request."""
+# Threads fetched earlier, keyed by id: (historyId, thread). threads.list gives
+# each thread's historyId for free, and it changes whenever anything in the
+# thread does (new message, read/unread, labels), so an unchanged historyId
+# means the stored copy is current and needn't be fetched again.
+_thread_cache: dict[str, tuple[str, dict]] = {}
+_thread_cache_lock = threading.Lock()
+THREAD_CACHE_MAX = 3000
+
+# Gmail limits how fast one mailbox can be read (about 250 quota units a
+# second; threads.get costs 10), so fetch in small batches and back off and
+# retry the requests Gmail rate-limits.
+BATCH_SIZE = 25
+BATCH_PAUSE_SECONDS = 1.0
+RATE_LIMIT_RETRIES = 4
+
+
+def _is_rate_limited(err: Exception) -> bool:
+    status = getattr(getattr(err, "resp", None), "status", None)
+    text = str(err)
+    return status == 429 or (status == 403 and ("rateLimitExceeded" in text or "Quota exceeded" in text))
+
+
+def _execute(request):
+    """request.execute(), backing off and retrying while Gmail rate-limits."""
+    for attempt in range(RATE_LIMIT_RETRIES + 1):
+        try:
+            return request.execute()
+        except Exception as err:
+            if not _is_rate_limited(err) or attempt == RATE_LIMIT_RETRIES:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def _batch_get_threads(service, thread_ids: list[str]) -> dict[str, dict]:
+    """Fetch threads' metadata in batched HTTP requests, retrying rate-limited ones."""
     results: dict[str, dict] = {}
-    errors: list[Exception] = []
+    pending = list(thread_ids)
+    for attempt in range(RATE_LIMIT_RETRIES + 1):
+        limited: list[str] = []
+        errors: list[Exception] = []
 
-    def on_done(request_id, response, exception):
-        if exception is not None:
-            errors.append(exception)
-        else:
-            results[request_id] = response
+        def on_done(request_id, response, exception):
+            if exception is None:
+                results[request_id] = response
+            elif _is_rate_limited(exception):
+                limited.append(request_id)
+            else:
+                errors.append(exception)
 
-    batch = service.new_batch_http_request(callback=on_done)
-    for tid in thread_ids:
-        batch.add(
-            service.users().threads().get(
-                userId="me",
-                id=tid,
-                format="metadata",
-                metadataHeaders=["From", "To", "Cc", "Subject", "Date", "List-Unsubscribe"],
-            ),
-            request_id=tid,
-        )
-    batch.execute()
-    if errors and not results:
-        raise errors[0]
+        for i in range(0, len(pending), BATCH_SIZE):
+            if i:
+                time.sleep(BATCH_PAUSE_SECONDS)  # stay under the per-second limit
+            batch = service.new_batch_http_request(callback=on_done)
+            for tid in pending[i:i + BATCH_SIZE]:
+                batch.add(
+                    service.users().threads().get(
+                        userId="me",
+                        id=tid,
+                        format="metadata",
+                        metadataHeaders=METADATA_HEADERS,
+                    ),
+                    request_id=tid,
+                )
+            batch.execute()
+        if errors and not results:
+            raise errors[0]
+        if not limited:
+            break
+        if attempt == RATE_LIMIT_RETRIES:
+            raise RuntimeError(f"Gmail is rate-limiting this mailbox ({len(limited)} threads not read). "
+                               "Wait a minute and Refresh.")
+        time.sleep(2 ** (attempt + 1))
+        pending = limited
+    return results
+
+
+def _get_threads(service, items: list[dict]) -> dict[str, dict]:
+    """Threads for threads.list items ({id, historyId}), from the cache when unchanged."""
+    results: dict[str, dict] = {}
+    need: list[dict] = []
+    with _thread_cache_lock:
+        for it in items:
+            cached = _thread_cache.get(it["id"])
+            if cached and it.get("historyId") and cached[0] == it["historyId"]:
+                results[it["id"]] = cached[1]
+            else:
+                need.append(it)
+    if need:
+        fetched = _batch_get_threads(service, [it["id"] for it in need])
+        with _thread_cache_lock:
+            if len(_thread_cache) > THREAD_CACHE_MAX:
+                _thread_cache.clear()
+            for it in need:
+                thread = fetched.get(it["id"])
+                if thread is not None:
+                    results[it["id"]] = thread
+                    if it.get("historyId"):
+                        _thread_cache[it["id"]] = (it["historyId"], thread)
     return results
 
 
@@ -210,8 +331,9 @@ def _summarize(thread_id: str, all_messages: list[dict], own_address: str) -> di
     """Card fields for a thread, from its latest non-bulk message. None if all bulk.
 
     {thread_id, latest_message_id, company, gmail_url, sender, subject, snippet,
-     date, unread, last_from_me, days_since_last}
+     date, unread, last_from_me, days_since_last, days_waiting}
     latest_message_id is the thread's latest message of any kind (what Skip stores).
+    days_waiting = whole days since their latest message, or None if you wrote last.
     """
     messages = [m for m in all_messages if not _is_bulk(m)]
     if not messages:
@@ -219,6 +341,7 @@ def _summarize(thread_id: str, all_messages: list[dict], own_address: str) -> di
     latest = messages[-1]
     headers = latest.get("payload", {}).get("headers", [])
     sent_ms = int(latest.get("internalDate", "0") or 0)
+    from_me = _is_from_me(latest, own_address)
     days_since = (
         (datetime.now(timezone.utc) - datetime.fromtimestamp(sent_ms / 1000, timezone.utc)).days
         if sent_ms else None
@@ -234,16 +357,21 @@ def _summarize(thread_id: str, all_messages: list[dict], own_address: str) -> di
         "snippet": html.unescape(latest.get("snippet", "")),
         "date": _header(headers, "Date"),
         "unread": "UNREAD" in latest.get("labelIds", []),
-        "last_from_me": _is_from_me(latest),
+        "last_from_me": from_me,
         "days_since_last": days_since,
+        "days_waiting": None if from_me else days_since,
+        "_sent_ms": sent_ms,  # sort key; removed by _scan
+        "_calendar": _is_calendar(latest),  # removed by _scan
     }
 
 
-def _scan(query: str, limit: int, keep: Callable[[dict], bool], apply_skips: bool = True) -> list[dict]:
+def _scan(query: str, limit: int, keep: Callable[[dict], bool], apply_skips: bool = True,
+          oldest_first: bool = False, max_scanned: int = MAX_THREADS_SCANNED) -> list[dict]:
     """Page through threads matching `query`, newest first, until `limit` are kept.
 
     Bulk-only threads are dropped; skipped threads too (unless apply_skips is
-    False). `keep` gets the summary dict and decides the rest.
+    False). `keep` gets the summary dict and decides the rest. Results are
+    newest first, or oldest first by latest message if `oldest_first`.
     """
     service = _service()
     own_address = _own_address(service)
@@ -252,20 +380,21 @@ def _scan(query: str, limit: int, keep: Callable[[dict], bool], apply_skips: boo
     scanned = 0
     page_token = None
 
-    while len(results) < limit and scanned < MAX_THREADS_SCANNED:
+    while len(results) < limit and scanned < max_scanned:
         listing = (
             service.users()
             .threads()
             .list(
                 userId="me",
                 q=query,
-                maxResults=min(max(limit, 10), MAX_THREADS_SCANNED - scanned),
+                # Gmail batches take at most 100 requests.
+                maxResults=min(max(limit, 10), max_scanned - scanned, 100),
                 pageToken=page_token,
             )
-            .execute()
         )
+        listing = _execute(listing)
         page = listing.get("threads", [])
-        fetched = _get_threads(service, [item["id"] for item in page]) if page else {}
+        fetched = _get_threads(service, page) if page else {}
         for item in page:
             scanned += 1
             all_messages = fetched.get(item["id"], {}).get("messages", [])
@@ -284,12 +413,23 @@ def _scan(query: str, limit: int, keep: Callable[[dict], bool], apply_skips: boo
         if not page_token:
             break
 
+    if oldest_first:
+        results.sort(key=lambda t: t["_sent_ms"])
+    for t in results:
+        t.pop("_sent_ms", None)
+        t.pop("_calendar", None)
     return results
 
 
-def get_owed_replies(limit: int = 20) -> list[dict]:
+def get_owed_replies(limit: int | None = None, days: int | None = None) -> list[dict]:
     """Inbox threads where the other party sent the latest message: you owe a reply.
 
+    No age limit by default: a thread stays however long it has waited.
+    Pass `days` to only include threads whose latest message is that recent.
+    Looks at up to OWED_MAX_SCANNED inbox threads and returns every match
+    (or `limit` of them), sorted by days waiting, oldest first.
+
+    Threads whose latest message is calendar mail (_is_calendar) are left out.
     Read or unread doesn't matter, so opening a thread in Gmail doesn't make
     it disappear; replying (or archiving it, or Skip in the app) does.
     Bulk mail (List-Unsubscribe, CATEGORY_PROMOTIONS / CATEGORY_UPDATES) and
@@ -301,7 +441,21 @@ def get_owed_replies(limit: int = 20) -> list[dict]:
     pipeline contacts (see sources/scout.py), so only follow-ups that matter
     to the pipeline are shown.
     """
-    return _scan("in:inbox", limit, keep=lambda t: not t["last_from_me"])
+    # The bulk categories are excluded up front so the scan cap isn't spent on
+    # them (the per-message bulk filter still runs).
+    query = "in:inbox -category:promotions -category:updates"
+    if days is not None:
+        query += f" newer_than:{days}d"
+
+    def keep(t: dict) -> bool:
+        # Calendar traffic (invites, accepts, declines...) isn't a reply you owe;
+        # the thread comes back if someone writes a real message after it.
+        if t["last_from_me"] or t["_calendar"]:
+            return False
+        return days is None or (t["days_since_last"] is not None and t["days_since_last"] <= days)
+
+    return _scan(query, limit or OWED_MAX_SCANNED, keep=keep, oldest_first=True,
+                 max_scanned=OWED_MAX_SCANNED)
 
 
 def get_unread_threads(limit: int = 10) -> list[dict]:
@@ -404,7 +558,7 @@ def get_thread_context(thread_id: str) -> dict:
             "to": _header(headers, "To"),
             "cc": _header(headers, "Cc"),
             "date": _header(headers, "Date"),
-            "from_me": _is_from_me(m),
+            "from_me": _is_from_me(m, own_address),
             "body": body,
         })
 
@@ -495,12 +649,12 @@ def create_draft(to: list[str], cc: list[str], subject: str, body: str,
 
 
 if __name__ == "__main__":
-    threads = get_owed_replies(limit=10)
+    threads = get_owed_replies()[:10]
     if not threads:
         print("Nothing in your inbox is waiting on a reply from you.")
     for i, t in enumerate(threads, 1):
         flag = "unread" if t["unread"] else "read"
-        print(f"{i}. [{t['company']}] {t['subject']}  ({flag}, {t['days_since_last']}d ago)")
+        print(f"{i}. [{t['company']}] {t['subject']}  ({flag}, waiting {t['days_waiting']}d)")
         print(f"   From:    {t['sender']}")
         print(f"   Thread:  {t['thread_id']}")
         print(f"   Snippet: {t['snippet']}")

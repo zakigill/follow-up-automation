@@ -34,6 +34,8 @@
     .sender { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sender.unread::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #1a73e8; margin-right: 6px; vertical-align: middle; }
     .date { color: #888; font-size: 0.85rem; white-space: nowrap; }
+    .waiting-days { display: inline-block; margin-top: 4px; font-size: 0.8rem; color: #8a5300; background: #fff4e0;
+                    border-radius: 4px; padding: 1px 6px; }
     .subject { margin: 2px 0 4px; }
     .subject a { color: inherit; text-decoration: none; }
     .subject a:hover { text-decoration: underline; }
@@ -84,6 +86,47 @@
     .ok { color: #137333; font-size: 0.88rem; }
     .ok a { color: inherit; }
 
+    /* Owe a reply / Chase page buttons */
+    .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 18px; }
+    .mode-btn { display: block; border: 1px solid #ddd; border-radius: 10px; padding: 12px 16px; text-decoration: none;
+                color: #222; background: #fafafa; }
+    .mode-btn:hover { background: #f0f0f0; }
+    .mode-btn .mode-title { display: block; font-weight: 600; font-size: 1.05rem; }
+    .mode-btn .mode-sub { display: block; color: #777; font-size: 0.85rem; margin-top: 2px; }
+    .mode-btn[aria-current="page"] { background: #222; border-color: #222; color: #fff; }
+    .mode-btn[aria-current="page"] .mode-sub { color: #ccc; }
+    .page-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .page-head h2 { margin: 0; flex: 1; }
+    .primary-btn { background: #222; color: #fff; border-color: #222; }
+    .primary-btn:hover { background: #444; }
+
+    /* Add task form */
+    .add-task { border: 1px solid #e3e3e3; border-radius: 8px; padding: 12px 14px; margin: 12px 0; background: #fcfcfc; }
+    .add-task h3 { margin: 0 0 4px; font-size: 1rem; }
+    .form-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 4px 10px; }
+    .form-grid .wide { grid-column: 1 / -1; }
+    .add-task label { display: block; font-size: 0.78rem; color: #666; margin: 8px 0 2px; }
+    .add-task input, .add-task select, .add-task textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.9rem;
+                                                           padding: 7px 9px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
+    .add-task textarea { min-height: 56px; resize: vertical; }
+    .add-task .row { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+    .app-tag { font-size: 0.72rem; color: #1a5fb4; background: #e8f0fe; padding: 1px 6px; border-radius: 4px; margin-left: 6px; font-weight: normal; }
+    .done-btn { padding: 6px 12px; font-size: 0.85rem; }
+
+    /* Calendar invite form */
+    .invite h3 { margin: 0 0 2px; font-size: 1rem; }
+    .invite label { display: block; font-size: 0.78rem; color: #666; margin: 8px 0 2px; }
+    .invite input, .invite select, .invite textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.9rem;
+                                                       padding: 7px 9px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
+    .invite textarea { min-height: 56px; resize: vertical; }
+    .invite .row { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+    .slots { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
+    .slot-day { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+    .slot-day .day-label { font-size: 0.8rem; color: #555; width: 82px; flex-shrink: 0; }
+    .slot { padding: 3px 8px; font-size: 0.8rem; border-radius: 12px; background: #fff; }
+    .slot.picked { background: #222; color: #fff; border-color: #222; }
+    .invite-page { max-width: 640px; }
+
     .placeholder { border: 1px dashed #ccc; border-radius: 8px; padding: 18px; text-align: center; color: #666; }
   </style>
 </head>
@@ -91,36 +134,70 @@
   <h1>Follow-up Automation</h1>
   <p class="sub">What you owe a reply or follow-up on.</p>
 
-  <nav class="tabs" aria-label="Views">
-    <a href="#email" data-view="email">Email</a>
-    <a href="#linkedin" data-view="linkedin">LinkedIn</a>
+  <nav class="tabs" aria-label="Channel">
+    <a href="#email/reply" data-channel="email">Email</a>
+    <a href="#linkedin/reply" data-channel="linkedin">LinkedIn</a>
+    <a href="#invite" data-tab="invite">Calendar invite</a>
   </nav>
 
-  <!-- ===== Email view ===== -->
-  <section data-view-panel="email">
-    <button id="email-refresh">Refresh</button>
+  <nav class="modes" aria-label="Section">
+    <a class="mode-btn" href="#email/reply" data-mode="reply">
+      <span class="mode-title">Owe a reply</span>
+      <span class="mode-sub">They wrote last. You owe them a response.</span>
+    </a>
+    <a class="mode-btn" href="#email/chase" data-mode="chase">
+      <span class="mode-title">Chase</span>
+      <span class="mode-sub">Follow-up tasks you need to chase.</span>
+    </a>
+  </nav>
 
-    <h2>Owe a reply</h2>
-    <p class="section-sub">Inbox threads where they sent the last message. Read or not.</p>
-    <div id="owed-status" class="status">Click Refresh to load.</div>
+  <!-- ===== Email › Owe a reply ===== -->
+  <section data-page="email/reply" hidden>
+    <div class="page-head">
+      <h2>Owe a reply</h2>
+      <button id="email-reply-refresh">Refresh</button>
+    </div>
+    <p class="section-sub">Inbox threads where they sent the last message, read or not. Longest waiting first.</p>
+    <div id="owed-status" class="status"></div>
     <div id="owed-groups" class="groups"></div>
+  </section>
 
-    <h2>Chase <span class="tag">sample Scout tasks</span></h2>
-    <p class="section-sub">Scout follow-up tasks due, with the last email to that contact.</p>
+  <!-- ===== Email › Chase ===== -->
+  <section data-page="email/chase" hidden>
+    <div class="page-head">
+      <h2>Chase <span class="tag">Scout tasks are sample data</span></h2>
+      <button class="primary-btn" id="email-chase-add">+ Add task</button>
+      <button id="email-chase-refresh">Refresh</button>
+    </div>
+    <p class="section-sub">Follow-up tasks due, with the last email to that contact.</p>
+    <div id="chase-email-form"></div>
     <div id="chase-email-status" class="status"></div>
     <div id="chase-email-cards" class="cards"></div>
   </section>
 
-  <!-- ===== LinkedIn view ===== -->
-  <section data-view-panel="linkedin" hidden>
-    <button id="linkedin-refresh">Refresh</button>
+  <!-- ===== Calendar invite creator ===== -->
+  <section data-page="invite" hidden>
+    <div class="page-head"><h2>Calendar invite</h2></div>
+    <p class="section-sub">Create a Google Calendar invite with a Meet link. Nothing is sent until you confirm.</p>
+    <div id="invite-page-form" class="invite-page"></div>
+  </section>
 
-    <h2>Owe a reply</h2>
+  <!-- ===== LinkedIn › Owe a reply ===== -->
+  <section data-page="linkedin/reply" hidden>
+    <div class="page-head"><h2>Owe a reply</h2></div>
     <div class="placeholder">LinkedIn messages aren't connected yet.</div>
+  </section>
 
-    <h2>Chase <span class="tag">sample Scout tasks</span></h2>
-    <p class="section-sub">Scout follow-up tasks that mention LI or LinkedIn.</p>
-    <div id="chase-linkedin-status" class="status">Click Refresh to load.</div>
+  <!-- ===== LinkedIn › Chase ===== -->
+  <section data-page="linkedin/chase" hidden>
+    <div class="page-head">
+      <h2>Chase <span class="tag">Scout tasks are sample data</span></h2>
+      <button class="primary-btn" id="linkedin-chase-add">+ Add task</button>
+      <button id="linkedin-chase-refresh">Refresh</button>
+    </div>
+    <p class="section-sub">Follow-up tasks for LinkedIn (Scout tasks that mention LI or LinkedIn, and ones you add here).</p>
+    <div id="chase-linkedin-form"></div>
+    <div id="chase-linkedin-status" class="status"></div>
     <div id="chase-linkedin-cards" class="cards"></div>
   </section>
 
@@ -160,18 +237,37 @@
       return a;
     }
 
-    // ---- View switching (#email / #linkedin) -----------------------------
-    const VIEWS = ['email', 'linkedin'];
-    function showView() {
-      const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'email';
-      document.querySelectorAll('[data-view-panel]').forEach(p => { p.hidden = p.dataset.viewPanel !== view; });
-      document.querySelectorAll('.tabs a').forEach(a => {
-        if (a.dataset.view === view) a.setAttribute('aria-current', 'page');
-        else a.removeAttribute('aria-current');
-      });
+    // ---- Pages: #<channel>/<mode>, e.g. #email/reply, #linkedin/chase -----
+    // Channel tabs keep the current mode; mode buttons keep the current channel.
+    // Each page loads the first time it's opened; after that, use its Refresh.
+    const CHANNELS = ['email', 'linkedin'];
+    const MODES = ['reply', 'chase'];
+    const loaded = new Set();
+    function currentPage() {
+      const [c, m] = location.hash.slice(1).split('/');
+      return { channel: CHANNELS.includes(c) ? c : 'email', mode: MODES.includes(m) ? m : 'reply' };
     }
-    window.addEventListener('hashchange', showView);
-    showView();
+    function setCurrent(a, on) { on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); }
+    function showPage() {
+      const isInvite = location.hash.slice(1).split('/')[0] === 'invite';
+      const { channel, mode } = currentPage();
+      const page = isInvite ? 'invite' : `${channel}/${mode}`;
+      document.querySelectorAll('[data-page]').forEach(p => { p.hidden = p.dataset.page !== page; });
+      document.querySelector('.modes').hidden = isInvite;
+      document.querySelectorAll('.tabs a[data-channel]').forEach(a => {
+        a.href = `#${a.dataset.channel}/${mode}`;
+        setCurrent(a, !isInvite && a.dataset.channel === channel);
+      });
+      setCurrent(document.querySelector('.tabs a[data-tab="invite"]'), isInvite);
+      document.querySelectorAll('.mode-btn').forEach(a => {
+        a.href = `#${channel}/${a.dataset.mode}`;
+        setCurrent(a, a.dataset.mode === mode);
+      });
+      if (!loaded.has(page) && PAGE_LOADERS[page]) {
+        loaded.add(page);
+        PAGE_LOADERS[page]();
+      }
+    }
 
     // ---- Respond: instruction (typed or dictated) -> Claude draft -> Gmail draft
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -202,7 +298,26 @@
       instr.placeholder = 'What do you want to say? e.g. "Reply saying thanks, offer my availability next week for a 30 min call"';
       const row = el('div', 'row');
       const writeBtn = el('button', null, 'Write draft');
-      row.append(writeBtn);
+      const inviteBtn = el('button', null, '📅 Calendar invite');
+      inviteBtn.type = 'button';
+      inviteBtn.title = 'Create a calendar invite for the people on this thread or task';
+      row.append(writeBtn, inviteBtn);
+      const inviteHolder = el('div');
+      inviteBtn.addEventListener('click', async () => {
+        if (inviteHolder.firstChild) { inviteHolder.hidden = !inviteHolder.hidden; return; }
+        inviteBtn.disabled = true;
+        inviteHolder.append(el('div', 'hint', 'Finding who to invite…'));
+        try {
+          const params = new URLSearchParams(Object.entries(ctx).filter(([, v]) => v));
+          const sugg = await getJSON('/api/calendar/invite-context?' + params);
+          inviteHolder.replaceChildren(inviteForm(sugg, { heading: 'Calendar invite' }));
+        } catch (err) {
+          inviteHolder.replaceChildren(inviteForm({}, { heading: 'Calendar invite' }),
+                                       el('div', 'card-error', 'Couldn’t suggest attendees: ' + err.message));
+        } finally {
+          inviteBtn.disabled = false;
+        }
+      });
 
       let rec = null;
       if (SpeechRec) {
@@ -228,7 +343,7 @@
       }
       const status = el('div', 'hint');
       const out = el('div');
-      panel.append(instr, row, status, out);
+      panel.append(instr, row, status, inviteHolder, out);
 
       writeBtn.addEventListener('click', async () => {
         if (rec) rec.stop();
@@ -287,42 +402,119 @@
 
       const ev = d.calendar_event;
       if (ev?.create) {
-        const inv = el('div', 'invite');
-        inv.append(el('div', 'task-meta', 'Proposed calendar invite (UK time, Google Meet link added)'));
-        const title = input(ev.title), start = input(ev.start_local, 'datetime-local');
-        const dur = input(ev.duration_minutes, 'number'); dur.min = 5; dur.max = 480;
-        const att = input(ev.attendees.join(', '));
-        const grid = el('div', 'invite-grid');
-        grid.append(field('Title', title), field('Duration (min)', dur), field('Start', start), field('Attendees', att));
-        const invRow = el('div', 'row');
-        const invBtn = el('button', null, 'Create invite');
-        const invStatus = el('span', 'hint', 'Emails the invite to the attendees.');
-        invRow.append(invBtn, invStatus);
-        inv.append(grid, invRow);
-        invBtn.addEventListener('click', async () => {
-          const people = splitAddrs(att.value);
-          if (!confirm(`Create "${title.value}" on ${start.value.replace('T', ' at ')} and email the invite to:\n\n${people.join('\n')}`)) return;
-          invBtn.disabled = true;
-          invStatus.className = 'hint'; invStatus.textContent = 'Creating…';
-          try {
-            const r = await postJSON('/api/calendar/events', {
-              title: title.value, start_local: start.value, duration_minutes: Number(dur.value),
-              attendees: people, description: ev.description || '',
-            });
-            invStatus.className = 'ok';
-            const link = el('a', null, 'Open in Calendar');
-            if (typeof r.html_link === 'string' && r.html_link.startsWith('https://www.google.com/calendar/')) {
-              link.href = r.html_link; link.target = '_blank'; link.rel = 'noopener noreferrer';
-            }
-            invStatus.replaceChildren(document.createTextNode('Invite created and sent. '), link);
-            invBtn.textContent = 'Created';
-          } catch (err) {
-            invBtn.disabled = false;
-            invStatus.className = 'card-error'; invStatus.textContent = 'Couldn’t create: ' + err.message;
-          }
-        });
-        box.append(inv);
+        box.append(inviteForm(ev, { heading: 'Proposed calendar invite' }));
       }
+      return box;
+    }
+
+    // ---- Calendar invite form (Respond panel, drafts, and the Calendar invite page)
+    let slotsPromise = null;
+    function loadSlots(force = false) {
+      if (!slotsPromise || force) {
+        slotsPromise = getJSON('/api/calendar/free-slots').catch(err => { slotsPromise = null; throw err; });
+      }
+      return slotsPromise;
+    }
+    function timeLabel(iso) {
+      const [h, m] = iso.slice(11, 16).split(':').map(Number);
+      return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`;
+    }
+
+    // prefill: {title?, attendees?, start_local?, duration_minutes?, description?}
+    // opts: {heading?, allowAnother?}
+    function inviteForm(prefill = {}, opts = {}) {
+      const box = el('div', 'invite');
+      box.append(el('h3', null, opts.heading || 'Calendar invite'),
+                 el('div', 'hint', 'UK time. Adds a Google Meet link and emails the invite to the attendees when you confirm.'));
+      const title = input(prefill.title || ''); title.placeholder = 'e.g. Scout <> Acme Ventures';
+      const att = input((prefill.attendees || []).join(', ')); att.placeholder = 'jane@acme.com, bob@acme.com';
+      const start = input(prefill.start_local || '', 'datetime-local'); start.step = 900;
+      const dur = el('select');
+      const durations = [15, 30, 45, 60, 90];
+      const want = Number(prefill.duration_minutes) || 30;
+      if (!durations.includes(want)) durations.push(want);
+      durations.sort((a, b) => a - b).forEach(m => { const o = el('option', null, `${m} min`); o.value = m; dur.append(o); });
+      dur.value = String(want);
+      const desc = el('textarea'); desc.value = prefill.description || ''; desc.placeholder = 'Agenda or note (optional)';
+
+      const grid = el('div', 'invite-grid');
+      grid.append(field('Title', title), field('Duration', dur), field('Start (UK time)', start), field('Attendees', att));
+      box.append(grid, field('Description', desc));
+
+      const slotsRow = el('div', 'row');
+      const slotsBtn = el('button', null, 'Show my free times'); slotsBtn.type = 'button';
+      const slotsStatus = el('span', 'hint');
+      slotsRow.append(slotsBtn, slotsStatus);
+      const slots = el('div', 'slots'); slots.hidden = true;
+      box.append(slotsRow, slots);
+      slotsBtn.addEventListener('click', async () => {
+        if (slots.childElementCount) { slots.hidden = !slots.hidden; slotsBtn.textContent = slots.hidden ? 'Show my free times' : 'Hide free times'; return; }
+        slotsBtn.disabled = true; slotsStatus.className = 'hint'; slotsStatus.textContent = 'Checking your calendar…';
+        try {
+          const data = await loadSlots();
+          slotsStatus.textContent = data.days.length ? 'Pick a time (30 min slots, 15 min buffer around meetings):' : 'No free slots in the next two weeks.';
+          data.days.forEach(day => {
+            const rowEl = el('div', 'slot-day');
+            rowEl.append(el('span', 'day-label', day.label));
+            (day.starts || []).forEach(iso => {
+              const b = el('button', 'slot', timeLabel(iso)); b.type = 'button';
+              if (iso === start.value) b.classList.add('picked');
+              b.addEventListener('click', () => {
+                start.value = iso;
+                slots.querySelectorAll('.slot.picked').forEach(x => x.classList.remove('picked'));
+                b.classList.add('picked');
+              });
+              rowEl.append(b);
+            });
+            slots.append(rowEl);
+          });
+          slots.hidden = false; slotsBtn.textContent = 'Hide free times';
+        } catch (err) {
+          slotsStatus.className = 'card-error'; slotsStatus.textContent = 'Couldn’t read your calendar: ' + err.message;
+        } finally {
+          slotsBtn.disabled = false;
+        }
+      });
+
+      const actions = el('div', 'row');
+      const createBtn = el('button', 'primary-btn', 'Create invite'); createBtn.type = 'button';
+      const status = el('span', 'hint');
+      actions.append(createBtn, status);
+      box.append(actions);
+      createBtn.addEventListener('click', async () => {
+        const people = splitAddrs(att.value);
+        const problems = [];
+        if (!title.value.trim()) problems.push('a title');
+        if (!start.value) problems.push('a start time');
+        if (!people.length) problems.push('at least one attendee');
+        if (problems.length) { status.className = 'card-error'; status.textContent = 'Add ' + problems.join(', ') + '.'; return; }
+        const when = new Date(start.value).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        if (!confirm(`Create "${title.value.trim()}" on ${when} (UK) for ${dur.value} min, with a Google Meet link, and email the invite to:\n\n${people.join('\n')}`)) return;
+        createBtn.disabled = true;
+        status.className = 'hint'; status.textContent = 'Creating…';
+        try {
+          const r = await postJSON('/api/calendar/events', {
+            title: title.value.trim(), start_local: start.value.slice(0, 16), duration_minutes: Number(dur.value),
+            attendees: people, description: desc.value,
+          });
+          status.className = 'ok';
+          const link = el('a', null, 'Open in Calendar');
+          if (typeof r.html_link === 'string' && r.html_link.startsWith('https://www.google.com/calendar/')) {
+            link.href = r.html_link; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          }
+          status.replaceChildren(document.createTextNode('Invite created and sent. '), link);
+          createBtn.textContent = 'Created';
+          loadSlots(true).catch(() => {});  // that time is no longer free
+          if (opts.allowAnother) {
+            const again = el('button', null, 'Create another'); again.type = 'button';
+            again.addEventListener('click', () => box.replaceWith(inviteForm({}, opts)));
+            actions.append(again);
+          }
+        } catch (err) {
+          createBtn.disabled = false;
+          status.className = 'card-error'; status.textContent = 'Couldn’t create: ' + err.message;
+        }
+      });
       return box;
     }
 
@@ -381,6 +573,11 @@
       }
     }
 
+    function waitingLabel(days) {
+      if (days === null || days === undefined) return '';
+      return days === 0 ? 'waiting since today' : `waiting ${plural(days, 'day')}`;
+    }
+
     function owedCard(t) {
       const card = el('div', 'card');
       const body = el('div', 'card-body');
@@ -391,6 +588,8 @@
       const subject = el('div', 'subject');
       subject.append(gmailLink(t.gmail_url, null, t.subject));
       body.append(top, subject, el('div', 'muted', t.snippet));
+      const waiting = waitingLabel(t.days_waiting);
+      if (waiting) body.append(el('div', 'waiting-days', waiting));
 
       const actions = el('div', 'card-actions');
       const btn = el('button', 'skip-btn', 'Skip');
@@ -401,7 +600,8 @@
       return card;
     }
 
-    // Threads arrive newest first, so first appearance = most recent activity.
+    // Threads arrive oldest first (longest waiting), so groups are ordered by
+    // their longest-waiting thread, and cards within a group oldest first.
     function renderOwed(threads) {
       owedGroups.replaceChildren();
       const groups = new Map();
@@ -443,8 +643,16 @@
       const body = el('div', 'card-body');
 
       const top = el('div', 'card-top');
-      top.append(el('div', 'sender', t.card_name), dueBadge(t));
-      body.append(top, el('div', 'task-meta', `${t.board} › ${t.column}`), el('div', 'task-text', t.text));
+      const name = el('div', 'sender', t.card_name);
+      if (t.source === 'app') {
+        const tag = el('span', 'app-tag', 'Added here');
+        tag.title = 'Added in this app. Not in Scout yet.';
+        name.append(tag);
+      }
+      top.append(name, dueBadge(t));
+      body.append(top);
+      if (t.board) body.append(el('div', 'task-meta', `${t.board} › ${t.column}`));
+      body.append(el('div', 'task-text', t.text));
       if (t.notes) body.append(el('div', 'notes', t.notes));
 
       const actions = el('div', 'card-actions');
@@ -465,8 +673,111 @@
         body.append(box);
         actions.prepend(respondToggle(card, { task_id: t.task_id, thread_id: th?.thread_id }));
       }
+      if (t.source === 'app') actions.append(doneButton(card, t, channel));
       card.append(body, actions);
       return card;
+    }
+
+    function doneButton(card, t, channel) {
+      const btn = el('button', 'done-btn', 'Done');
+      btn.title = 'Mark done: removes this task from the app';
+      btn.addEventListener('click', async () => {
+        if (!confirm(`Mark this task done and remove it?\n\n${t.card_name}: ${t.text}`)) return;
+        btn.disabled = true;
+        card.querySelector('.card-error')?.remove();
+        try {
+          await postJSON('/api/chase/tasks/done', { task_id: t.task_id });
+          card.classList.add('leaving');
+          setTimeout(() => { card.remove(); updateChaseStatus(channel); }, 200);
+        } catch (err) {
+          btn.disabled = false;
+          card.querySelector('.card-body').append(el('div', 'card-error', 'Couldn’t mark done: ' + err.message));
+        }
+      });
+      return btn;
+    }
+
+    function updateChaseStatus(channel) {
+      const cards = document.getElementById(`chase-${channel}-cards`);
+      const n = cards.querySelectorAll('.task-card').length;
+      const overdue = cards.querySelectorAll('.task-card.overdue').length;
+      setStatus(document.getElementById(`chase-${channel}-status`), n
+        ? `${plural(n, 'task')}${overdue ? `, ${overdue} overdue` : ''}.`
+        : 'No follow-up tasks due.');
+    }
+
+    // ---- Add task ------------------------------------------------------------
+    function addTaskForm(channel, onSaved, onCancel) {
+      const form = el('form', 'add-task');
+      form.noValidate = true;
+      form.append(el('h3', null, 'Add a Chase task'),
+                  el('div', 'hint', 'Saved in this app only. It isn’t added to Scout yet.'));
+      const name = input(''); name.placeholder = 'e.g. Acme Ventures or Jane Smith';
+      const type = el('select');
+      [['org', 'Company'], ['person', 'Person']].forEach(([v, l]) => { const o = el('option', null, l); o.value = v; type.append(o); });
+      const text = input(''); text.placeholder = 'e.g. Second reminder after demo';
+      const due = input('', 'date');
+      due.value = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+      const chan = el('select');
+      [['email', 'Email'], ['linkedin', 'LinkedIn']].forEach(([v, l]) => { const o = el('option', null, l); o.value = v; chan.append(o); });
+      chan.value = channel;
+      const emails = input(''); emails.placeholder = 'jane@acme.com, bob@acme.com';
+      const domain = input(''); domain.placeholder = 'acme.com';
+      const notes = el('textarea'); notes.placeholder = 'Context for you (and for Claude when drafting)';
+
+      const grid = el('div', 'form-grid');
+      const wide = node => { node.classList.add('wide'); return node; };
+      grid.append(field('Company or person *', name), field('Type', type),
+                  wide(field('What to do *', text)),
+                  field('Due date', due), field('Channel', chan),
+                  field('Contact emails (finds the last email thread)', emails), field('Company domain', domain),
+                  wide(field('Notes', notes)));
+      const row = el('div', 'row');
+      const save = el('button', 'primary-btn', 'Add task'); save.type = 'submit';
+      const cancel = el('button', null, 'Cancel'); cancel.type = 'button';
+      const status = el('span', 'hint');
+      row.append(save, cancel, status);
+      form.append(grid, row);
+
+      cancel.addEventListener('click', onCancel);
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (!name.value.trim() || !text.value.trim()) {
+          status.className = 'card-error'; status.textContent = 'Fill in the company or person, and what to do.';
+          return;
+        }
+        save.disabled = true;
+        status.className = 'hint'; status.textContent = 'Saving…';
+        try {
+          const r = await postJSON('/api/chase/tasks', {
+            card_name: name.value, card_type: type.value, text: text.value, due_date: due.value || null,
+            channel: chan.value, contact_emails: splitAddrs(emails.value), company_domain: domain.value, notes: notes.value,
+          });
+          onSaved(r.task);
+        } catch (err) {
+          save.disabled = false;
+          status.className = 'card-error'; status.textContent = 'Couldn’t add: ' + err.message;
+        }
+      });
+      setTimeout(() => name.focus(), 0);
+      return form;
+    }
+
+    function wireAddTask(channel) {
+      const btn = document.getElementById(`${channel}-chase-add`);
+      const holder = document.getElementById(`chase-${channel}-form`);
+      btn.addEventListener('click', () => {
+        if (holder.firstChild) { holder.replaceChildren(); return; }
+        holder.append(addTaskForm(channel, task => {
+          holder.replaceChildren();
+          loadChase(channel);
+          if (task.channel !== channel) {
+            loaded.delete(`${task.channel}/chase`);
+            setStatus(document.getElementById(`chase-${channel}-status`),
+              `Task added to ${task.channel === 'linkedin' ? 'LinkedIn' : 'Email'} › Chase.`);
+          }
+        }, () => holder.replaceChildren()));
+      });
     }
 
     async function loadChase(channel) {
@@ -477,10 +788,7 @@
       try {
         const tasks = await getJSON(`/api/chase?channel=${channel}`);
         tasks.forEach(t => cards.append(chaseCard(t, channel)));
-        const overdue = tasks.filter(t => t.days_overdue > 0).length;
-        setStatus(status, tasks.length
-          ? `${plural(tasks.length, 'task')}${overdue ? `, ${overdue} overdue` : ''}.`
-          : 'No follow-up tasks due.');
+        updateChaseStatus(channel);
       } catch (err) {
         setStatus(status, 'Error: ' + err.message, true);
       }
@@ -504,8 +812,20 @@
         try { await Promise.all(loaders.map(fn => fn())); } finally { btn.disabled = false; }
       });
     }
-    wireRefresh('email-refresh', [loadOwed, () => loadChase('email')]);
-    wireRefresh('linkedin-refresh', [() => loadChase('linkedin')]);
+    wireRefresh('email-reply-refresh', [loadOwed]);
+    wireRefresh('email-chase-refresh', [() => loadChase('email')]);
+    wireRefresh('linkedin-chase-refresh', [() => loadChase('linkedin')]);
+    wireAddTask('email');
+    wireAddTask('linkedin');
+
+    const PAGE_LOADERS = {
+      'email/reply': loadOwed,
+      'email/chase': () => loadChase('email'),
+      'linkedin/chase': () => loadChase('linkedin'),
+    };
+    document.getElementById('invite-page-form').append(inviteForm({}, { heading: 'New invite', allowAnother: true }));
+    window.addEventListener('hashchange', showPage);
+    showPage();
   </script>
 </body>
 </html>

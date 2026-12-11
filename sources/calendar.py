@@ -70,7 +70,7 @@ def get_free_slots(start: date | None = None, end: date | None = None) -> dict:
     """Free call slots per weekday in [start, end] (default: default_window()).
 
     {timezone, tz_note, window: [start, end],
-     days: [{date, label, ranges: ["10:30am to 12:30pm", ...], line}],
+     days: [{date, label, ranges: ["10:30am to 12:30pm", ...], line, starts: ["2026-12-14T10:30", ...]}],
      no_slot_days: ["Thu 3 Dec", ...], flags: [str]}
     `line` is ready to paste: "Tue 29 Sep: 10:30am to 12:30pm or 3:30pm to 6pm".
     """
@@ -146,7 +146,9 @@ def get_free_slots(start: date | None = None, end: date | None = None) -> dict:
             if ranges:
                 texts = [f"{_fmt_time(a)} to {_fmt_time(b)}" for a, b in ranges]
                 days.append({"date": d.isoformat(), "label": label, "ranges": texts,
-                             "line": f"{label}: {_join_ranges(texts)}"})
+                             "line": f"{label}: {_join_ranges(texts)}",
+                             # Each free 30-minute start, for slot pickers: "YYYY-MM-DDTHH:MM" UK time.
+                             "starts": [st.strftime("%Y-%m-%dT%H:%M") for st in starts]})
             else:
                 no_slot_days.append(label)
         d += timedelta(days=1)

@@ -47,25 +47,43 @@ app.py                Flask server: "/" serves templates/index.html; JSON under 
   GET  /api/emails              -> gmail.get_owed_replies()      (Owe a reply)
   GET  /api/chase?channel=email|linkedin -> chase.get_chase_items() (Chase)
   POST /api/emails/skip  {thread_id, latest_message_id} -> skip_store.skip()
+  POST /api/chase/tasks  {text, card_name, channel, card_type?, due_date?, contact_emails?,
+                          company_domain?, notes?} -> task_store.add_task()  (app only, not Scout)
+  POST /api/chase/tasks/done {task_id: "app-..."} -> task_store.complete_task()  (UI confirms first)
   POST /api/compose      {instruction, thread_id?, task_id?} -> composer.compose()  (Claude draft; sends nothing)
   POST /api/drafts       {to, cc, subject, body, thread_id?} -> gmail.create_draft()  (never sends)
+  GET  /api/calendar/free-slots[?start&end] -> calendar.get_free_slots()  (days[].starts for pickers)
+  GET  /api/calendar/invite-context?thread_id|task_id -> composer.invite_context()
+                         (suggested title + attendees; no Claude call)
   POST /api/calendar/events {title, start_local, duration_minutes, attendees, description?}
                          -> calendar.create_event()  (Meet link; emails invites; UI confirms first)
 composer.py           Claude Sonnet 5.5 (claude-sonnet-5-5, effort medium, structured JSON output,
                       server-side fallbacks "default"). Context: thread text, Scout task, free slots.
                       Style rules mirror the user's `scout-follow-up-email` / `zaki-availability` skills.
                       Recipients are filtered server-side to addresses in the thread/task/instruction.
-chase.py              Joins Scout tasks with Gmail: email-channel tasks get `last_thread`
+chase.py              all_tasks() = Scout tasks (source="scout") + app-added tasks (source="app").
+                      Joins them with Gmail: email-channel tasks get `last_thread`
                       (gmail.find_latest_thread on the card's contact_emails/company_domain).
 skip_store.py         App-side skip memory: data/skipped_emails.json = {thread_id: latest_message_id}.
                       A thread stays hidden only while that is still its latest message.
+task_store.py         Chase tasks added in the app (Scout can't be written to yet):
+                      data/chase_tasks.json, Scout task shape + source="app", ids "app-<12 hex>".
+                      Done = deleted from the file. Composer finds them via chase.all_tasks().
 sources/
   google_auth.py      Shared Google OAuth. SCOPES = gmail.readonly, gmail.compose, calendar.events.
                       get_credentials(required) never prompts; missing scopes -> GoogleSetupError
                       telling the user to run `python -m sources.google_auth` (interactive sign-in).
-  gmail.py            Gmail. Shared scanner (_scan) with batched thread fetches.
-                      get_owed_replies(limit=20): inbox threads whose latest non-bulk
-                        message isn't SENT-labelled (read or unread).
+  gmail.py            Gmail. Shared scanner (_scan) with batched thread fetches: in-memory cache
+                      keyed by threads.list historyId (only changed threads are re-read),
+                      batches of 25 with a 1 s pause and backoff, because Gmail rate-limits
+                      per mailbox. The first load after a restart reads the whole inbox.
+                      get_owed_replies(limit=None, days=None): inbox threads whose latest
+                        non-bulk message isn't from you (SENT label or From = profile address),
+                        read or unread. Threads whose latest message is calendar mail
+                        (_is_calendar: Google Calendar sender, Outlook Accepted:/Declined:...
+                        subjects, text/calendar) are left out. No age limit (the user wants old ones kept; `days`
+                        is optional). Scans up to OWED_MAX_SCANNED (500) inbox threads and returns
+                        every match, sorted by days waiting, oldest first.
                       find_latest_thread(addresses, domains): latest non-bulk thread, any folder.
                       get_unread_threads(limit=10): original unread view (unused by UI).
                       get_thread_context(thread_id): plain-text thread for drafting (quoted
@@ -73,7 +91,8 @@ sources/
                       create_draft(to, cc, subject, body, thread_id?): threaded reply draft with
                         the default Gmail signature. Never sends.
                       Thread item: {thread_id, latest_message_id, company, gmail_url, sender,
-                        subject, snippet, date, unread, last_from_me, days_since_last}
+                        subject, snippet, date, unread, last_from_me, days_since_last,
+                        days_waiting}  (days_waiting is None when you wrote last)
                       company = other party's email domain (own domain ignored), else
                         "Internal" / "Personal email addresses". UI groups by it.
                       Drops bulk mail (List-Unsubscribe, CATEGORY_PROMOTIONS/UPDATES)
@@ -87,13 +106,18 @@ sources/
                         (UK, weekdays 9-6, 30 min, 15 min buffer, absences/OOO busy, never today).
                       create_event(...): event with Google Meet, sendUpdates="all".
 templates/
-  index.html          Tabs #email (default) and #linkedin, each with a Refresh button.
-                      Email: "Owe a reply" (grouped by company; Open in Gmail, Skip) and
-                      "Chase" (task cards + last email). LinkedIn: placeholder for messages,
-                      plus "Chase" for LinkedIn-channel tasks.
+  index.html          Pages #<channel>/<mode>: channel tabs Email | LinkedIn, then two buttons
+                      Owe a reply | Chase. Each page has its own Refresh and loads the first
+                      time it's opened. Email › Owe a reply: grouped by company (Open in Gmail,
+                      Skip, Respond). Chase pages: task cards (+ last email for Email), "+ Add
+                      task" form, Done on app-added tasks. LinkedIn › Owe a reply: placeholder.
+                      #invite: Calendar invite creator. One shared inviteForm (title, attendees,
+                      start with free-slot buttons, duration, description; confirm() before
+                      creating) is used there, behind "📅 Calendar invite" in Respond
+                      (prefilled from invite-context) and for Claude's proposed invite.
 launchd/              launchd agent plist (always-on service)
 credentials/          OAuth client JSON + token.json (git-ignored, local only)
-data/                 App state, e.g. skipped_emails.json (git-ignored)
+data/                 App state: skipped_emails.json, chase_tasks.json (git-ignored)
 requirements.txt      flask, google-auth, google-auth-oauthlib, google-api-python-client
 ```
 
