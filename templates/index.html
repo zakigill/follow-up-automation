@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Follow-up Automation</title>
+  <style>
+    body { font-family: -apple-system, system-ui, sans-serif; max-width: 960px; margin: 40px auto; padding: 0 16px; color: #222; }
+    h1 { font-size: 1.5rem; margin-bottom: 4px; }
+    h2 { font-size: 1.1rem; margin: 28px 0 4px; display: flex; align-items: baseline; gap: 8px; }
+    .sub { color: #666; margin: 0 0 20px; }
+    .section-sub { color: #777; font-size: 0.88rem; margin: 0 0 10px; }
+    button { padding: 8px 14px; font-size: 0.95rem; border: 1px solid #ccc; border-radius: 6px; background: #f6f6f6; cursor: pointer; }
+    button:hover { background: #eaeaea; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    .status { margin: 6px 0 10px; color: #555; font-size: 0.92rem; }
+    .status.error { color: #b00020; }
+    .muted { color: #666; font-size: 0.9rem; }
+    .tag { font-size: 0.72rem; color: #8a6d00; background: #fff4cc; padding: 2px 6px; border-radius: 4px; font-weight: normal; }
+
+    /* View switcher */
+    .tabs { display: inline-flex; border: 1px solid #ccc; border-radius: 8px; overflow: hidden; margin-bottom: 16px; }
+    .tabs a { padding: 8px 20px; text-decoration: none; color: #333; background: #fafafa; font-size: 0.95rem; }
+    .tabs a + a { border-left: 1px solid #ccc; }
+    .tabs a:hover { background: #f0f0f0; }
+    .tabs a[aria-current="page"] { background: #222; color: #fff; }
+
+    /* Cards */
+    .cards { display: flex; flex-direction: column; gap: 10px; }
+    .card { border: 1px solid #e3e3e3; border-radius: 8px; padding: 12px 14px; display: flex; gap: 12px; align-items: flex-start;
+            transition: opacity 0.2s ease, transform 0.2s ease; }
+    .card.leaving { opacity: 0; transform: translateX(16px); }
+    .card-body { flex: 1; min-width: 0; }
+    .card-top { display: flex; justify-content: space-between; gap: 12px; }
+    .sender { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sender.unread::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #1a73e8; margin-right: 6px; vertical-align: middle; }
+    .date { color: #888; font-size: 0.85rem; white-space: nowrap; }
+    .subject { margin: 2px 0 4px; }
+    .subject a { color: inherit; text-decoration: none; }
+    .subject a:hover { text-decoration: underline; }
+    .card-error { color: #b00020; font-size: 0.85rem; margin-top: 4px; }
+    .card-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .skip-btn { padding: 6px 12px; font-size: 0.85rem; }
+    .open-btn { padding: 6px 12px; font-size: 0.85rem; border: 1px solid #ccc; border-radius: 6px; background: #fff;
+                color: #222; text-decoration: none; white-space: nowrap; }
+    .open-btn:hover { background: #f0f0f0; }
+
+    /* Company groups (Owe a reply) */
+    .groups { display: flex; flex-direction: column; gap: 20px; }
+    .group-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: 1rem; }
+    .group-name { font-weight: 600; }
+    .group-count { color: #888; font-size: 0.85rem; font-weight: normal; }
+    .group.other .group-name { color: #666; font-weight: 500; }
+
+    /* Chase task cards */
+    .task-card { border-left: 3px solid #ddd; }
+    .task-card.overdue { border-left-color: #d93025; }
+    .task-card.today { border-left-color: #f29900; }
+    .task-meta { color: #888; font-size: 0.82rem; }
+    .task-text { margin: 4px 0; font-weight: 500; }
+    .due { font-size: 0.8rem; padding: 2px 7px; border-radius: 10px; white-space: nowrap; background: #eee; color: #444; }
+    .due.overdue { background: #fce8e6; color: #b3261e; }
+    .due.today { background: #fef7e0; color: #8a5a00; }
+    .notes { color: #666; font-size: 0.86rem; margin: 2px 0 6px; }
+    .last-email { font-size: 0.86rem; background: #f7f7f7; border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
+    .last-email .who { font-weight: 600; }
+    .last-email .waiting { color: #b3261e; }
+
+    /* Respond panel */
+    .respond-btn { padding: 6px 12px; font-size: 0.85rem; background: #222; color: #fff; border-color: #222; }
+    .respond-btn:hover { background: #444; }
+    .respond { margin-top: 10px; border-top: 1px dashed #ddd; padding-top: 10px; }
+    .respond textarea, .respond input { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.9rem;
+                                        padding: 7px 9px; border: 1px solid #ccc; border-radius: 6px; }
+    .respond textarea.instruction { min-height: 64px; resize: vertical; }
+    .respond textarea.body { min-height: 220px; resize: vertical; font-family: inherit; line-height: 1.45; }
+    .respond .row { display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+    .respond label { display: block; font-size: 0.78rem; color: #666; margin: 8px 0 2px; }
+    .respond .hint { font-size: 0.8rem; color: #888; }
+    .mic-btn.listening { background: #fce8e6; border-color: #d93025; color: #b3261e; }
+    .draft { margin-top: 10px; background: #fafafa; border: 1px solid #eee; border-radius: 8px; padding: 10px; }
+    .notes-list { margin: 6px 0 0; padding-left: 18px; color: #8a5a00; font-size: 0.85rem; }
+    .invite { margin-top: 10px; border: 1px solid #e3e3e3; border-radius: 8px; padding: 8px 10px; background: #fff; }
+    .invite-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 6px; }
+    .ok { color: #137333; font-size: 0.88rem; }
+    .ok a { color: inherit; }
+
+    .placeholder { border: 1px dashed #ccc; border-radius: 8px; padding: 18px; text-align: center; color: #666; }
+  </style>
+</head>
+<body>
+  <h1>Follow-up Automation</h1>
+  <p class="sub">What you owe a reply or follow-up on.</p>
+
+  <nav class="tabs" aria-label="Views">
+    <a href="#email" data-view="email">Email</a>
+    <a href="#linkedin" data-view="linkedin">LinkedIn</a>
+  </nav>
+
+  <!-- ===== Email view ===== -->
+  <section data-view-panel="email">
+    <button id="email-refresh">Refresh</button>
+
+    <h2>Owe a reply</h2>
+    <p class="section-sub">Inbox threads where they sent the last message. Read or not.</p>
+    <div id="owed-status" class="status">Click Refresh to load.</div>
+    <div id="owed-groups" class="groups"></div>
+
+    <h2>Chase <span class="tag">sample Scout tasks</span></h2>
+    <p class="section-sub">Scout follow-up tasks due, with the last email to that contact.</p>
+    <div id="chase-email-status" class="status"></div>
+    <div id="chase-email-cards" class="cards"></div>
+  </section>
+
+  <!-- ===== LinkedIn view ===== -->
+  <section data-view-panel="linkedin" hidden>
+    <button id="linkedin-refresh">Refresh</button>
+
+    <h2>Owe a reply</h2>
+    <div class="placeholder">LinkedIn messages aren't connected yet.</div>
+
+    <h2>Chase <span class="tag">sample Scout tasks</span></h2>
+    <p class="section-sub">Scout follow-up tasks that mention LI or LinkedIn.</p>
+    <div id="chase-linkedin-status" class="status">Click Refresh to load.</div>
+    <div id="chase-linkedin-cards" class="cards"></div>
+  </section>
+
+  <script>
+    // ---- Helpers ----------------------------------------------------------
+    // textContent only, never innerHTML: email and CRM text is untrusted.
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text ?? '';
+      return node;
+    }
+    function setStatus(node, text, isError = false) {
+      node.className = isError ? 'status error' : 'status';
+      node.textContent = text;
+    }
+    function plural(n, one, many = one + 's') { return `${n} ${n === 1 ? one : many}`; }
+    function ago(days) {
+      if (days === null || days === undefined) return '';
+      return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days}d ago`;
+    }
+    async function getJSON(url) {
+      const res = await fetch(url);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      return data;
+    }
+    // Opens the full thread in a new tab. Only accept Gmail https links.
+    function gmailLink(url, className, text) {
+      const a = el('a', className, text);
+      if (typeof url === 'string' && url.startsWith('https://mail.google.com/')) {
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.title = 'Open the full thread in Gmail';
+      }
+      return a;
+    }
+
+    // ---- View switching (#email / #linkedin) -----------------------------
+    const VIEWS = ['email', 'linkedin'];
+    function showView() {
+      const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'email';
+      document.querySelectorAll('[data-view-panel]').forEach(p => { p.hidden = p.dataset.viewPanel !== view; });
+      document.querySelectorAll('.tabs a').forEach(a => {
+        if (a.dataset.view === view) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+      });
+    }
+    window.addEventListener('hashchange', showView);
+    showView();
+
+    // ---- Respond: instruction (typed or dictated) -> Claude draft -> Gmail draft
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    async function postJSON(url, payload) {
+      const res = await fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) throw new Error(data.error || res.statusText);
+      return data;
+    }
+    const splitAddrs = v => v.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+
+    function field(labelText, input) {
+      const wrap = el('div');
+      wrap.append(el('label', null, labelText), input);
+      return wrap;
+    }
+    function input(value, type = 'text') {
+      const i = el('input'); i.type = type; i.value = value ?? ''; return i;
+    }
+
+    // ctx: {thread_id?, task_id?}
+    function respondPanel(ctx) {
+      const panel = el('div', 'respond');
+      const instr = el('textarea', 'instruction');
+      instr.placeholder = 'What do you want to say? e.g. "Reply saying thanks, offer my availability next week for a 30 min call"';
+      const row = el('div', 'row');
+      const writeBtn = el('button', null, 'Write draft');
+      row.append(writeBtn);
+
+      let rec = null;
+      if (SpeechRec) {
+        const mic = el('button', 'mic-btn', '🎤 Dictate');
+        mic.type = 'button';
+        mic.addEventListener('click', () => {
+          if (rec) { rec.stop(); return; }
+          rec = new SpeechRec();
+          rec.lang = 'en-GB'; rec.continuous = true; rec.interimResults = false;
+          rec.onresult = e => {
+            for (let i = e.resultIndex; i < e.results.length; i++) {
+              if (e.results[i].isFinal) instr.value += (instr.value && !instr.value.endsWith(' ') ? ' ' : '') + e.results[i][0].transcript.trim();
+            }
+          };
+          rec.onend = () => { rec = null; mic.classList.remove('listening'); mic.textContent = '🎤 Dictate'; };
+          rec.onerror = e => { status.className = 'card-error'; status.textContent = 'Dictation: ' + e.error; };
+          rec.start();
+          mic.classList.add('listening'); mic.textContent = '■ Stop';
+        });
+        row.append(mic);
+      } else {
+        row.append(el('span', 'hint', 'Tip: press Fn twice (or the mic key) for Mac dictation.'));
+      }
+      const status = el('div', 'hint');
+      const out = el('div');
+      panel.append(instr, row, status, out);
+
+      writeBtn.addEventListener('click', async () => {
+        if (rec) rec.stop();
+        writeBtn.disabled = true;
+        status.className = 'hint';
+        status.textContent = 'Drafting with Claude… (reads the thread, your calendar and the task)';
+        out.replaceChildren();
+        try {
+          const d = await postJSON('/api/compose', { instruction: instr.value, ...ctx });
+          status.textContent = '';
+          out.append(draftEditor(d));
+          writeBtn.textContent = 'Redraft';
+        } catch (err) {
+          status.className = 'card-error';
+          status.textContent = 'Couldn’t draft: ' + err.message;
+        } finally {
+          writeBtn.disabled = false;
+        }
+      });
+      return panel;
+    }
+
+    function draftEditor(d) {
+      const box = el('div', 'draft');
+      const to = input(d.to.join(', ')), cc = input(d.cc.join(', ')), subject = input(d.subject);
+      const body = el('textarea', 'body'); body.value = d.body;
+      box.append(field('To', to), field('Cc', cc), field('Subject', subject), field('Message', body));
+
+      if (d.notes_for_user?.length) {
+        const ul = el('ul', 'notes-list');
+        d.notes_for_user.forEach(n => ul.append(el('li', null, n)));
+        box.append(ul);
+      }
+
+      const actions = el('div', 'row');
+      const saveBtn = el('button', null, 'Save as Gmail draft');
+      const saveStatus = el('span', 'hint', 'Saved to your Drafts. Nothing is sent.');
+      actions.append(saveBtn, saveStatus);
+      box.append(actions);
+      saveBtn.addEventListener('click', async () => {
+        saveBtn.disabled = true;
+        saveStatus.className = 'hint'; saveStatus.textContent = 'Saving…';
+        try {
+          const r = await postJSON('/api/drafts', {
+            to: splitAddrs(to.value), cc: splitAddrs(cc.value), subject: subject.value, body: body.value,
+            thread_id: d.thread_id || undefined,
+          });
+          saveStatus.className = 'ok';
+          saveStatus.replaceChildren(document.createTextNode('Draft saved. '), gmailLink(r.gmail_url, null, 'Open in Gmail'));
+        } catch (err) {
+          saveStatus.className = 'card-error'; saveStatus.textContent = 'Couldn’t save: ' + err.message;
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+
+      const ev = d.calendar_event;
+      if (ev?.create) {
+        const inv = el('div', 'invite');
+        inv.append(el('div', 'task-meta', 'Proposed calendar invite (UK time, Google Meet link added)'));
+        const title = input(ev.title), start = input(ev.start_local, 'datetime-local');
+        const dur = input(ev.duration_minutes, 'number'); dur.min = 5; dur.max = 480;
+        const att = input(ev.attendees.join(', '));
+        const grid = el('div', 'invite-grid');
+        grid.append(field('Title', title), field('Duration (min)', dur), field('Start', start), field('Attendees', att));
+        const invRow = el('div', 'row');
+        const invBtn = el('button', null, 'Create invite');
+        const invStatus = el('span', 'hint', 'Emails the invite to the attendees.');
+        invRow.append(invBtn, invStatus);
+        inv.append(grid, invRow);
+        invBtn.addEventListener('click', async () => {
+          const people = splitAddrs(att.value);
+          if (!confirm(`Create "${title.value}" on ${start.value.replace('T', ' at ')} and email the invite to:\n\n${people.join('\n')}`)) return;
+          invBtn.disabled = true;
+          invStatus.className = 'hint'; invStatus.textContent = 'Creating…';
+          try {
+            const r = await postJSON('/api/calendar/events', {
+              title: title.value, start_local: start.value, duration_minutes: Number(dur.value),
+              attendees: people, description: ev.description || '',
+            });
+            invStatus.className = 'ok';
+            const link = el('a', null, 'Open in Calendar');
+            if (typeof r.html_link === 'string' && r.html_link.startsWith('https://www.google.com/calendar/')) {
+              link.href = r.html_link; link.target = '_blank'; link.rel = 'noopener noreferrer';
+            }
+            invStatus.replaceChildren(document.createTextNode('Invite created and sent. '), link);
+            invBtn.textContent = 'Created';
+          } catch (err) {
+            invBtn.disabled = false;
+            invStatus.className = 'card-error'; invStatus.textContent = 'Couldn’t create: ' + err.message;
+          }
+        });
+        box.append(inv);
+      }
+      return box;
+    }
+
+    function respondToggle(card, ctx) {
+      const btn = el('button', 'respond-btn', 'Respond');
+      let panel = null;
+      btn.addEventListener('click', () => {
+        if (!panel) {
+          panel = respondPanel(ctx);
+          card.querySelector('.card-body').append(panel);
+          panel.querySelector('textarea').focus();
+        } else {
+          panel.hidden = !panel.hidden;
+        }
+        btn.textContent = panel.hidden ? 'Respond' : 'Hide';
+      });
+      return btn;
+    }
+
+    // ---- Owe a reply (grouped by company) ---------------------------------
+    const owedStatus = document.getElementById('owed-status');
+    const owedGroups = document.getElementById('owed-groups');
+    const OTHER_GROUPS = ['Internal', 'Personal email addresses'];
+
+    function updateOwedCount() {
+      owedGroups.querySelectorAll('.group').forEach(g => {
+        const n = g.querySelectorAll('.card').length;
+        if (n === 0) g.remove();
+        else g.querySelector('.group-count').textContent = plural(n, 'thread');
+      });
+      const threads = owedGroups.querySelectorAll('.card').length;
+      const companies = owedGroups.querySelectorAll('.group:not(.other)').length;
+      setStatus(owedStatus, threads
+        ? `${plural(threads, 'thread')} across ${plural(companies, 'company', 'companies')}.`
+        : 'Nothing waiting on a reply from you.');
+    }
+
+    async function skipThread(card, thread, btn) {
+      btn.disabled = true;
+      btn.textContent = 'Skipping…';
+      card.querySelector('.card-error')?.remove();
+      try {
+        const res = await fetch('/api/emails/skip', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ thread_id: thread.thread_id, latest_message_id: thread.latest_message_id }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || res.statusText);
+        card.classList.add('leaving');
+        setTimeout(() => { card.remove(); updateOwedCount(); }, 200);
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = 'Skip';
+        card.querySelector('.card-body').append(el('div', 'card-error', 'Couldn’t skip: ' + err.message));
+      }
+    }
+
+    function owedCard(t) {
+      const card = el('div', 'card');
+      const body = el('div', 'card-body');
+      const top = el('div', 'card-top');
+      const sender = el('div', 'sender' + (t.unread ? ' unread' : ''), t.sender);
+      if (t.unread) sender.title = 'Unread';
+      top.append(sender, el('div', 'date', ago(t.days_since_last) || t.date));
+      const subject = el('div', 'subject');
+      subject.append(gmailLink(t.gmail_url, null, t.subject));
+      body.append(top, subject, el('div', 'muted', t.snippet));
+
+      const actions = el('div', 'card-actions');
+      const btn = el('button', 'skip-btn', 'Skip');
+      btn.title = 'Hide until there’s a new message in this thread (Gmail is not changed)';
+      btn.addEventListener('click', () => skipThread(card, t, btn));
+      actions.append(respondToggle(card, { thread_id: t.thread_id }), gmailLink(t.gmail_url, 'open-btn', 'Open in Gmail'), btn);
+      card.append(body, actions);
+      return card;
+    }
+
+    // Threads arrive newest first, so first appearance = most recent activity.
+    function renderOwed(threads) {
+      owedGroups.replaceChildren();
+      const groups = new Map();
+      for (const t of threads) {
+        const key = t.company || 'Personal email addresses';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(t);
+      }
+      const keys = [...groups.keys()].sort((a, b) => OTHER_GROUPS.includes(a) - OTHER_GROUPS.includes(b));
+      for (const key of keys) {
+        const section = el('section', 'group' + (OTHER_GROUPS.includes(key) ? ' other' : ''));
+        const head = el('h3', 'group-head');
+        head.append(el('span', 'group-name', key), el('span', 'group-count'));
+        const cards = el('div', 'cards');
+        groups.get(key).forEach(t => cards.append(owedCard(t)));
+        section.append(head, cards);
+        owedGroups.append(section);
+      }
+      updateOwedCount();
+    }
+
+    // ---- Chase (Scout tasks) ----------------------------------------------
+    function daysUntil(isoDate) {
+      const today = new Date(new Date().toDateString());
+      return Math.round((new Date(isoDate + 'T00:00:00') - today) / 864e5);
+    }
+
+    function dueBadge(t) {
+      if (!t.due_date) return el('span', 'due', 'No due date');
+      if (t.days_overdue > 0) return el('span', 'due overdue', `Overdue ${t.days_overdue}d`);
+      const days = daysUntil(t.due_date);
+      if (days <= 0) return el('span', 'due today', 'Due today');
+      return el('span', 'due', days === 1 ? 'Due tomorrow' : `Due in ${days}d`);
+    }
+
+    function chaseCard(t, channel) {
+      const state = !t.due_date ? '' : t.days_overdue > 0 ? ' overdue' : daysUntil(t.due_date) <= 0 ? ' today' : '';
+      const card = el('div', 'card task-card' + state);
+      const body = el('div', 'card-body');
+
+      const top = el('div', 'card-top');
+      top.append(el('div', 'sender', t.card_name), dueBadge(t));
+      body.append(top, el('div', 'task-meta', `${t.board} › ${t.column}`), el('div', 'task-text', t.text));
+      if (t.notes) body.append(el('div', 'notes', t.notes));
+
+      const actions = el('div', 'card-actions');
+      if (channel === 'email') {
+        const box = el('div', 'last-email');
+        const th = t.last_thread;
+        if (t.last_thread_error) {
+          box.append(el('span', 'card-error', 'Couldn’t look up email history: ' + t.last_thread_error));
+        } else if (!th) {
+          box.append(el('span', 'muted', 'No email history found with this contact.'));
+        } else {
+          const who = el('span', 'who', th.last_from_me ? 'You wrote last' : 'They wrote last');
+          if (th.last_from_me) who.classList.add('waiting');
+          box.append(who, document.createTextNode(` · ${ago(th.days_since_last)} · `));
+          box.append(gmailLink(th.gmail_url, null, th.subject));
+          actions.append(gmailLink(th.gmail_url, 'open-btn', 'Open thread'));
+        }
+        body.append(box);
+        actions.prepend(respondToggle(card, { task_id: t.task_id, thread_id: th?.thread_id }));
+      }
+      card.append(body, actions);
+      return card;
+    }
+
+    async function loadChase(channel) {
+      const status = document.getElementById(`chase-${channel}-status`);
+      const cards = document.getElementById(`chase-${channel}-cards`);
+      setStatus(status, 'Loading…');
+      cards.replaceChildren();
+      try {
+        const tasks = await getJSON(`/api/chase?channel=${channel}`);
+        tasks.forEach(t => cards.append(chaseCard(t, channel)));
+        const overdue = tasks.filter(t => t.days_overdue > 0).length;
+        setStatus(status, tasks.length
+          ? `${plural(tasks.length, 'task')}${overdue ? `, ${overdue} overdue` : ''}.`
+          : 'No follow-up tasks due.');
+      } catch (err) {
+        setStatus(status, 'Error: ' + err.message, true);
+      }
+    }
+
+    async function loadOwed() {
+      setStatus(owedStatus, 'Loading…');
+      owedGroups.replaceChildren();
+      try {
+        renderOwed(await getJSON('/api/emails'));
+      } catch (err) {
+        setStatus(owedStatus, 'Error: ' + err.message, true);
+      }
+    }
+
+    // ---- Refresh buttons ----------------------------------------------------
+    function wireRefresh(buttonId, loaders) {
+      const btn = document.getElementById(buttonId);
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try { await Promise.all(loaders.map(fn => fn())); } finally { btn.disabled = false; }
+      });
+    }
+    wireRefresh('email-refresh', [loadOwed, () => loadChase('email')]);
+    wireRefresh('linkedin-refresh', [() => loadChase('linkedin')]);
+  </script>
+</body>
+</html>

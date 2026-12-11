@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Keeps Follow-up Automation running at http://127.0.0.1:5001.
+  Installed copy lives in ~/Library/LaunchAgents/ (see README "Run at all times").
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.followup-automation.app</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/macbook/Developer/follow-up-automation/venv/bin/python</string>
+    <string>-W</string>
+    <string>ignore::FutureWarning</string>
+    <string>app.py</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/macbook/Developer/follow-up-automation</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>FLASK_DEBUG</key>
+    <string>0</string>
+    <key>PORT</key>
+    <string>5001</string>
+    <key>PYTHONUNBUFFERED</key>
+    <string>1</string>
+  </dict>
+
+  <!-- Start at login, restart if it exits (but not more than every 10s). -->
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+
+  <key>StandardOutPath</key>
+  <string>/Users/macbook/Library/Logs/follow-up-automation.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/macbook/Library/Logs/follow-up-automation.log</string>
+</dict>
+</plist>
