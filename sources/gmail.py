@@ -463,6 +463,75 @@ def get_unread_threads(limit: int = 10) -> list[dict]:
     return _scan("is:unread in:inbox", limit, keep=lambda t: True)
 
 
+_NAME_SAFE = re.compile(r"^[\w .'\-]{1,80}$", re.UNICODE)
+
+
+def _name_tokens(s: str) -> list[str]:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    return re.findall(r"[a-z0-9]+", s)
+
+
+def search_people(name: str, company: str = "", max_messages: int = 60) -> list[dict]:
+    """People called `name` in any of your mail (any folder, any date), you included.
+
+    Searches Gmail for the name in From/To/Cc and keeps addresses whose display
+    name or address matches every word of it. `company` narrows to matching
+    domains when that leaves anyone. Returns [{name, email, count, is_you}],
+    most frequent first.
+    """
+    name = (name or "").strip()
+    if not _NAME_SAFE.match(name):
+        return []
+    wanted = _name_tokens(name)
+    if not wanted:
+        return []
+    service = _service()
+    own = _own_address(service).lower()
+    quoted = name.replace('"', "")
+    query = f'{{from:"{quoted}" to:"{quoted}" cc:"{quoted}"}}'
+    listing = _execute(service.users().messages().list(userId="me", q=query, maxResults=max_messages))
+    ids = [m["id"] for m in listing.get("messages", [])]
+
+    found: dict[str, dict] = {}
+    for i in range(0, len(ids), BATCH_SIZE):
+        if i:
+            time.sleep(BATCH_PAUSE_SECONDS)
+        fetched: dict[str, dict] = {}
+
+        def on_done(request_id, response, exception, fetched=fetched):
+            if exception is None:
+                fetched[request_id] = response
+
+        batch = service.new_batch_http_request(callback=on_done)
+        for mid in ids[i:i + BATCH_SIZE]:
+            batch.add(service.users().messages().get(
+                userId="me", id=mid, format="metadata", metadataHeaders=["From", "To", "Cc"]), request_id=mid)
+        batch.execute()
+        for msg in fetched.values():
+            headers = msg.get("payload", {}).get("headers", [])
+            for display, addr in getaddresses([_header(headers, f) for f in ("From", "To", "Cc")]):
+                addr = addr.strip().lower()
+                if "@" not in addr or re.match(r"(no-?reply|do-?not-?reply|calendar-notification|notifications?)@", addr):
+                    continue
+                have = set(_name_tokens(display)) | set(_name_tokens(addr.split("@")[0].replace(".", " ")))
+                if not all(w in have or (len(w) >= 3 and any(h.startswith(w) for h in have)) for w in wanted):
+                    continue
+                p = found.setdefault(addr, {"name": "", "email": addr, "count": 0, "is_you": addr == own})
+                p["count"] += 1
+                display = display.strip("'\" ")
+                if display and not p["name"] and display.lower() != addr:
+                    p["name"] = display
+
+    people = sorted(found.values(), key=lambda p: -p["count"])
+    if company:
+        squashed = "".join(_name_tokens(company))
+        narrowed = [p for p in people if squashed and squashed in _base_domain(p["email"]).replace("-", "").replace(".", "")]
+        if narrowed:
+            people = narrowed
+    return people[:8]
+
+
 def find_latest_thread(addresses: list[str] | None = None, domains: list[str] | None = None) -> dict | None:
     """Latest non-bulk thread (any folder) with any of these addresses or domains.
 

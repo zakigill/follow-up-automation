@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <title>Follow-up Automation</title>
   <style>
+    /* Elements with display: flex/grid below would otherwise ignore the hidden attribute. */
+    [hidden] { display: none !important; }
     body { font-family: -apple-system, system-ui, sans-serif; max-width: 960px; margin: 40px auto; padding: 0 16px; color: #222; }
     h1 { font-size: 1.5rem; margin-bottom: 4px; }
     h2 { font-size: 1.1rem; margin: 28px 0 4px; display: flex; align-items: baseline; gap: 8px; }
@@ -126,6 +128,27 @@
     .slot { padding: 3px 8px; font-size: 0.8rem; border-radius: 12px; background: #fff; }
     .slot.picked { background: #222; color: #fff; border-color: #222; }
     .invite-page { max-width: 640px; }
+    .invite-grid.three { grid-template-columns: 1.4fr 1fr 1fr; }
+    .describe { max-width: 640px; border: 1px solid #e3e3e3; border-radius: 8px; padding: 10px 14px 12px; margin-bottom: 14px; background: #fcfcfc; }
+    .describe label { display: block; font-weight: 600; margin-bottom: 4px; }
+    .describe textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.92rem; padding: 8px 10px;
+                         border: 1px solid #ccc; border-radius: 6px; min-height: 64px; resize: vertical; }
+    .describe .row { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+    .chat-log { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; margin: 4px 0 8px; }
+    .bubble { max-width: 85%; padding: 7px 10px; border-radius: 10px; font-size: 0.9rem; white-space: pre-wrap; }
+    .bubble.me { align-self: flex-end; background: #222; color: #fff; }
+    .bubble.claude { align-self: flex-start; background: #f0f0f0; }
+    .bubble.pending { color: #888; }
+    .bubble.error { background: #fce8e6; color: #a50e0e; }
+    .proposal { align-self: flex-start; border: 1px solid #c8d7f5; background: #f4f8ff; border-radius: 10px; padding: 9px 12px;
+                font-size: 0.9rem; max-width: 92%; display: flex; flex-direction: column; gap: 2px; }
+    .proposal-title { font-weight: 600; }
+    .proposal .row { display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+    .parse-note { background: #fff8e1; color: #6d4c00; border-radius: 6px; padding: 6px 9px; font-size: 0.86rem; margin: 6px 0; }
+    .needs-attention { border-color: #e37400 !important; background: #fff8ef !important; }
+    .unresolved { margin-top: 6px; font-size: 0.86rem; color: #8a4b00; }
+    .unresolved-row { margin-top: 4px; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+    .clash { margin-top: 8px; background: #fce8e6; color: #a50e0e; border-radius: 6px; padding: 6px 9px; font-size: 0.86rem; }
 
     .placeholder { border: 1px dashed #ccc; border-radius: 8px; padding: 18px; text-align: center; color: #666; }
   </style>
@@ -136,7 +159,7 @@
 
   <nav class="tabs" aria-label="Channel">
     <a href="#email/reply" data-channel="email">Email</a>
-    <a href="#linkedin/reply" data-channel="linkedin">LinkedIn</a>
+    <a href="#linkedin/chase" data-channel="linkedin">LinkedIn</a>
     <a href="#invite" data-tab="invite">Calendar invite</a>
   </nav>
 
@@ -180,12 +203,6 @@
     <div class="page-head"><h2>Calendar invite</h2></div>
     <p class="section-sub">Create a Google Calendar invite with a Meet link. Nothing is sent until you confirm.</p>
     <div id="invite-page-form" class="invite-page"></div>
-  </section>
-
-  <!-- ===== LinkedIn › Owe a reply ===== -->
-  <section data-page="linkedin/reply" hidden>
-    <div class="page-head"><h2>Owe a reply</h2></div>
-    <div class="placeholder">LinkedIn messages aren't connected yet.</div>
   </section>
 
   <!-- ===== LinkedIn › Chase ===== -->
@@ -243,9 +260,13 @@
     const CHANNELS = ['email', 'linkedin'];
     const MODES = ['reply', 'chase'];
     const loaded = new Set();
+    // LinkedIn has only Chase (no Owe a reply page).
+    const CHANNEL_MODES = { email: ['reply', 'chase'], linkedin: ['chase'] };
     function currentPage() {
       const [c, m] = location.hash.slice(1).split('/');
-      return { channel: CHANNELS.includes(c) ? c : 'email', mode: MODES.includes(m) ? m : 'reply' };
+      const channel = CHANNELS.includes(c) ? c : 'email';
+      const modes = CHANNEL_MODES[channel];
+      return { channel, mode: modes.includes(m) ? m : modes[0] };
     }
     function setCurrent(a, on) { on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); }
     function showPage() {
@@ -253,9 +274,10 @@
       const { channel, mode } = currentPage();
       const page = isInvite ? 'invite' : `${channel}/${mode}`;
       document.querySelectorAll('[data-page]').forEach(p => { p.hidden = p.dataset.page !== page; });
-      document.querySelector('.modes').hidden = isInvite;
+      document.querySelector('.modes').hidden = isInvite || CHANNEL_MODES[channel].length < 2;
       document.querySelectorAll('.tabs a[data-channel]').forEach(a => {
-        a.href = `#${a.dataset.channel}/${mode}`;
+        const modes = CHANNEL_MODES[a.dataset.channel];
+        a.href = `#${a.dataset.channel}/${modes.includes(mode) ? mode : modes[0]}`;
         setCurrent(a, !isInvite && a.dataset.channel === channel);
       });
       setCurrent(document.querySelector('.tabs a[data-tab="invite"]'), isInvite);
@@ -310,9 +332,9 @@
         try {
           const params = new URLSearchParams(Object.entries(ctx).filter(([, v]) => v));
           const sugg = await getJSON('/api/calendar/invite-context?' + params);
-          inviteHolder.replaceChildren(inviteForm(sugg, { heading: 'Calendar invite' }));
+          inviteHolder.replaceChildren(inviteChat(ctx), inviteForm(sugg, { heading: 'Or fill it in yourself' }));
         } catch (err) {
-          inviteHolder.replaceChildren(inviteForm({}, { heading: 'Calendar invite' }),
+          inviteHolder.replaceChildren(inviteChat(ctx), inviteForm({}, { heading: 'Or fill it in yourself' }),
                                        el('div', 'card-error', 'Couldn’t suggest attendees: ' + err.message));
         } finally {
           inviteBtn.disabled = false;
@@ -420,26 +442,107 @@
       return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`;
     }
 
-    // prefill: {title?, attendees?, start_local?, duration_minutes?, description?}
+    const pad2 = n => String(n).padStart(2, '0');
+    function addMinutes(hhmm, mins) {
+      const [h, m] = hhmm.split(':').map(Number);
+      const t = Math.min(h * 60 + m + mins, 23 * 60 + 59);
+      return `${pad2(Math.floor(t / 60))}:${pad2(t % 60)}`;
+    }
+    function minutesBetween(a, b) {
+      const [ah, am] = a.split(':').map(Number), [bh, bm] = b.split(':').map(Number);
+      return (bh * 60 + bm) - (ah * 60 + am);
+    }
+
+    // prefill: {title?, attendees?: [email], start_local?, end_local?, duration_minutes?, description?,
+    //           note?, unresolved?: [{name, candidates: [{name, email}]}], clashes?: [...]}
     // opts: {heading?, allowAnother?}
     function inviteForm(prefill = {}, opts = {}) {
       const box = el('div', 'invite');
       box.append(el('h3', null, opts.heading || 'Calendar invite'),
                  el('div', 'hint', 'UK time. Adds a Google Meet link and emails the invite to the attendees when you confirm.'));
+
+      if (prefill.note) box.append(el('div', 'parse-note', prefill.note));
+
       const title = input(prefill.title || ''); title.placeholder = 'e.g. Scout <> Acme Ventures';
       const att = input((prefill.attendees || []).join(', ')); att.placeholder = 'jane@acme.com, bob@acme.com';
-      const start = input(prefill.start_local || '', 'datetime-local'); start.step = 900;
-      const dur = el('select');
-      const durations = [15, 30, 45, 60, 90];
-      const want = Number(prefill.duration_minutes) || 30;
-      if (!durations.includes(want)) durations.push(want);
-      durations.sort((a, b) => a - b).forEach(m => { const o = el('option', null, `${m} min`); o.value = m; dur.append(o); });
-      dur.value = String(want);
+      const startLocal = prefill.start_local || '';
+      const date = input(startLocal.slice(0, 10), 'date');
+      const start = input(startLocal.slice(11, 16), 'time'); start.step = 300;
+      const mins = Number(prefill.duration_minutes) || 30;
+      const end = input(prefill.end_local ? prefill.end_local.slice(11, 16) : (start.value ? addMinutes(start.value, mins) : ''), 'time');
+      end.step = 300;
       const desc = el('textarea'); desc.value = prefill.description || ''; desc.placeholder = 'Agenda or note (optional)';
 
-      const grid = el('div', 'invite-grid');
-      grid.append(field('Title', title), field('Duration', dur), field('Start (UK time)', start), field('Attendees', att));
-      box.append(grid, field('Description', desc));
+      const grid = el('div', 'invite-grid three');
+      grid.append(field('Date', date), field('Start', start), field('End', end));
+      box.append(field('Title', title), grid, field('Attendees (comma-separated emails)', att), field('Description', desc));
+
+      // Names Claude found that didn't match anyone you've emailed: highlight and offer picks.
+      if (prefill.unresolved?.length) {
+        att.classList.add('needs-attention');
+        const un = el('div', 'unresolved');
+        un.append(el('div', null, 'Add an email for:'));
+        prefill.unresolved.forEach(u => {
+          const row = el('div', 'unresolved-row');
+          row.append(el('strong', null, u.name));
+          if (u.candidates.length) {
+            row.append(el('span', 'hint', ' did you mean '));
+            u.candidates.forEach(c => {
+              const b = el('button', 'slot', c.name ? `${c.name} <${c.email}>` : c.email); b.type = 'button';
+              b.addEventListener('click', () => {
+                const list = splitAddrs(att.value);
+                if (!list.includes(c.email)) att.value = [...list, c.email].join(', ');
+                row.remove();
+                if (!un.querySelector('.unresolved-row')) { un.remove(); att.classList.remove('needs-attention'); }
+              });
+              row.append(b);
+            });
+          } else {
+            row.append(el('span', 'hint', ' (no one by that name in your sent mail from the last 90 days; type their email above)'));
+          }
+          un.append(row);
+        });
+        box.append(un);
+      }
+
+      // Clash warning, re-checked whenever the date or times change.
+      const clashBox = el('div', 'clash');
+      clashBox.hidden = true;
+      box.append(clashBox);
+      function showClashes(list) {
+        clashBox.replaceChildren();
+        clashBox.hidden = !list.length;
+        if (!list.length) return;
+        clashBox.append(el('strong', null, '⚠ Clashes with: '));
+        clashBox.append(document.createTextNode(list.map(c => c.all_day
+          ? `${c.title} (all day)` : `${c.title} (${c.start.slice(11)}–${c.end.slice(11)})`).join('; ')));
+      }
+      let clashTimer = null, clashSeq = 0;
+      function checkClashes() {
+        clearTimeout(clashTimer);
+        clashTimer = setTimeout(async () => {
+          if (!date.value || !start.value || !end.value || minutesBetween(start.value, end.value) <= 0) { showClashes([]); return; }
+          const seq = ++clashSeq;
+          try {
+            const r = await getJSON(`/api/calendar/clashes?start=${date.value}T${start.value}&end=${date.value}T${end.value}`);
+            if (seq === clashSeq) showClashes(r.clashes);
+          } catch { /* the warning is a convenience; creating still works */ }
+        }, 400);
+      }
+      if (prefill.clashes) showClashes(prefill.clashes); else checkClashes();
+      // Keep the meeting length when the start moves.
+      let lastStart = start.value;
+      start.addEventListener('change', () => {
+        if (lastStart && end.value && start.value) {
+          const len = minutesBetween(lastStart, end.value);
+          if (len > 0) end.value = addMinutes(start.value, len);
+        } else if (start.value && !end.value) {
+          end.value = addMinutes(start.value, 30);
+        }
+        lastStart = start.value;
+        checkClashes();
+      });
+      [date, end].forEach(i => i.addEventListener('change', checkClashes));
 
       const slotsRow = el('div', 'row');
       const slotsBtn = el('button', null, 'Show my free times'); slotsBtn.type = 'button';
@@ -452,17 +555,20 @@
         slotsBtn.disabled = true; slotsStatus.className = 'hint'; slotsStatus.textContent = 'Checking your calendar…';
         try {
           const data = await loadSlots();
-          slotsStatus.textContent = data.days.length ? 'Pick a time (30 min slots, 15 min buffer around meetings):' : 'No free slots in the next two weeks.';
+          slotsStatus.textContent = data.days.length ? 'Pick a start time (free 30 min slots, 15 min buffer around meetings):' : 'No free slots in the next two weeks.';
           data.days.forEach(day => {
             const rowEl = el('div', 'slot-day');
             rowEl.append(el('span', 'day-label', day.label));
             (day.starts || []).forEach(iso => {
               const b = el('button', 'slot', timeLabel(iso)); b.type = 'button';
-              if (iso === start.value) b.classList.add('picked');
+              if (iso === `${date.value}T${start.value}`) b.classList.add('picked');
               b.addEventListener('click', () => {
-                start.value = iso;
+                const len = start.value && end.value && minutesBetween(start.value, end.value) > 0 ? minutesBetween(start.value, end.value) : 30;
+                date.value = iso.slice(0, 10); start.value = iso.slice(11, 16); end.value = addMinutes(start.value, len);
+                lastStart = start.value;
                 slots.querySelectorAll('.slot.picked').forEach(x => x.classList.remove('picked'));
                 b.classList.add('picked');
+                checkClashes();
               });
               rowEl.append(b);
             });
@@ -485,16 +591,19 @@
         const people = splitAddrs(att.value);
         const problems = [];
         if (!title.value.trim()) problems.push('a title');
-        if (!start.value) problems.push('a start time');
+        if (!date.value || !start.value || !end.value) problems.push('a date, start and end');
         if (!people.length) problems.push('at least one attendee');
         if (problems.length) { status.className = 'card-error'; status.textContent = 'Add ' + problems.join(', ') + '.'; return; }
-        const when = new Date(start.value).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-        if (!confirm(`Create "${title.value.trim()}" on ${when} (UK) for ${dur.value} min, with a Google Meet link, and email the invite to:\n\n${people.join('\n')}`)) return;
+        const duration = minutesBetween(start.value, end.value);
+        if (duration < 5 || duration > 480) { status.className = 'card-error'; status.textContent = 'The end must be 5 minutes to 8 hours after the start (same day).'; return; }
+        const when = new Date(`${date.value}T${start.value}`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+        const clashLine = clashBox.hidden ? '' : `\n\n${clashBox.textContent}`;
+        if (!confirm(`Create "${title.value.trim()}" on ${when}, ${start.value}–${end.value} (UK), with a Google Meet link, and email the invite to:\n\n${people.join('\n')}${clashLine}`)) return;
         createBtn.disabled = true;
         status.className = 'hint'; status.textContent = 'Creating…';
         try {
           const r = await postJSON('/api/calendar/events', {
-            title: title.value.trim(), start_local: start.value.slice(0, 16), duration_minutes: Number(dur.value),
+            title: title.value.trim(), start_local: `${date.value}T${start.value}`, duration_minutes: duration,
             attendees: people, description: desc.value,
           });
           status.className = 'ok';
@@ -507,13 +616,151 @@
           loadSlots(true).catch(() => {});  // that time is no longer free
           if (opts.allowAnother) {
             const again = el('button', null, 'Create another'); again.type = 'button';
-            again.addEventListener('click', () => box.replaceWith(inviteForm({}, opts)));
+            again.addEventListener('click', () => { box.replaceWith(inviteForm({}, opts)); opts.onReset?.(); });
             actions.append(again);
           }
         } catch (err) {
           createBtn.disabled = false;
           status.className = 'card-error'; status.textContent = 'Couldn’t create: ' + err.message;
         }
+      });
+      return box;
+    }
+
+    // ---- Invite chat: describe the invite, answer Claude's questions, then Send ----
+    // ctx: {thread_id?, task_id?} when it's for a Respond card. Separate from the manual form.
+    function inviteChat(ctx = {}) {
+      const box = el('div', 'describe');
+      const lab = el('label', null, 'Describe the invite');
+      const log = el('div', 'chat-log');
+      log.hidden = true;
+      const text = el('textarea', 'instruction');
+      text.id = 'invite-chat-' + Math.random().toString(36).slice(2, 8);
+      lab.htmlFor = text.id;
+      const firstPlaceholder = (ctx.thread_id || ctx.task_id)
+        ? 'e.g. "45 min with them next Thursday morning to walk through the pilot"'
+        : 'e.g. "30 min with Alex from Eight Roads next Tuesday afternoon about the pilot"';
+      text.placeholder = firstPlaceholder;
+      const row = el('div', 'row');
+      const sendMsg = el('button', 'primary-btn', 'Send'); sendMsg.type = 'button';
+      row.append(sendMsg);
+      const Rec = window.webkitSpeechRecognition;  // hidden where unsupported
+      let rec = null;
+      if (Rec) {
+        const mic = el('button', 'mic-btn', '🎤 Dictate'); mic.type = 'button';
+        mic.addEventListener('click', () => {
+          if (rec) { rec.stop(); return; }
+          rec = new Rec();
+          rec.lang = 'en-GB'; rec.continuous = true; rec.interimResults = false;
+          rec.onresult = e => {
+            for (let i = e.resultIndex; i < e.results.length; i++) {
+              if (e.results[i].isFinal) text.value += (text.value && !text.value.endsWith(' ') ? ' ' : '') + e.results[i][0].transcript.trim();
+            }
+          };
+          rec.onend = () => { rec = null; mic.classList.remove('listening'); mic.textContent = '🎤 Dictate'; };
+          rec.onerror = e => { status.className = 'card-error'; status.textContent = 'Dictation: ' + e.error; };
+          rec.start();
+          mic.classList.add('listening'); mic.textContent = '■ Stop';
+        });
+        row.append(mic);
+      }
+      const restart = el('button', null, 'Start over'); restart.type = 'button'; restart.hidden = true;
+      row.append(restart);
+      const status = el('span', 'hint', 'Claude asks about anything unclear, then shows the invite for you to send.');
+      row.append(status);
+      box.append(lab, log, text, row);
+
+      let conversationId = null;
+      function say(who, msg) {
+        log.hidden = false;
+        const b = el('div', 'bubble ' + who, msg);
+        log.append(b);
+        log.scrollTop = log.scrollHeight;
+        return b;
+      }
+      function proposalCard(p) {
+        const card = el('div', 'proposal');
+        const when = new Date(p.start_local).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+        card.append(el('div', 'proposal-title', p.title),
+                    el('div', null, `${when}, ${p.start_local.slice(11)}–${p.end_local.slice(11)} (UK) · Google Meet`),
+                    el('div', null, 'To: ' + p.attendees.join(', ')));
+        if (p.description) card.append(el('div', 'muted', p.description));
+        if (p.clashes?.length) {
+          card.append(el('div', 'clash', '⚠ Clashes with: ' + p.clashes.map(c => c.all_day
+            ? `${c.title} (all day)` : `${c.title} (${c.start.slice(11)}–${c.end.slice(11)})`).join('; ')));
+        }
+        const actions = el('div', 'row');
+        const send = el('button', 'primary-btn', 'Send invite'); send.type = 'button';
+        send.title = 'Creates the event with a Meet link and emails the invite to the attendees';
+        const st = el('span', 'hint', 'Or type a change below.');
+        actions.append(send, st);
+        card.append(actions);
+        send.addEventListener('click', async () => {
+          send.disabled = true;
+          st.className = 'hint'; st.textContent = 'Sending…';
+          try {
+            const r = await postJSON('/api/invite/chat/send', { conversation_id: conversationId });
+            st.className = 'ok';
+            const link = el('a', null, 'Open in Calendar');
+            if (typeof r.html_link === 'string' && r.html_link.startsWith('https://www.google.com/calendar/')) {
+              link.href = r.html_link; link.target = '_blank'; link.rel = 'noopener noreferrer';
+            }
+            st.replaceChildren(document.createTextNode('Invite sent. '), link);
+            send.textContent = 'Sent';
+            text.disabled = true; sendMsg.disabled = true;
+            status.className = 'hint'; status.textContent = 'Done. Click Start over for another invite.';
+            loadSlots(true).catch(() => {});
+          } catch (err) {
+            send.disabled = false;
+            st.className = 'card-error'; st.textContent = 'Couldn’t send: ' + err.message;
+          }
+        });
+        log.append(card);
+        log.scrollTop = log.scrollHeight;
+      }
+
+      async function submit() {
+        if (rec) rec.stop();
+        const msg = text.value.trim();
+        if (!msg) { status.className = 'card-error'; status.textContent = 'Type or dictate a message first.'; return; }
+        // A new message replaces any proposal still waiting: it can't be sent any more.
+        log.querySelectorAll('.proposal button.primary-btn:not(:disabled)').forEach(b => {
+          b.disabled = true; b.textContent = 'Replaced';
+        });
+        say('me', msg);
+        text.value = '';
+        sendMsg.disabled = true;
+        status.className = 'hint'; status.textContent = 'Claude is working it out…';
+        const thinking = say('claude pending', '…');
+        try {
+          const r = await postJSON('/api/invite/chat', { message: msg, conversation_id: conversationId || undefined, ...ctx });
+          conversationId = r.conversation_id;
+          thinking.remove();
+          say('claude', r.reply);
+          if (r.proposal) proposalCard(r.proposal);
+          status.className = 'hint'; status.textContent = r.proposal ? 'Check it, then Send invite.' : 'Answer below.';
+          text.placeholder = 'Your answer…';
+          restart.hidden = false;
+        } catch (err) {
+          thinking.remove();
+          say('claude error', 'Couldn’t reply: ' + err.message);
+          status.className = 'hint'; status.textContent = '';
+        } finally {
+          sendMsg.disabled = false;
+          text.focus();
+        }
+      }
+      sendMsg.addEventListener('click', submit);
+      text.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!sendMsg.disabled) submit(); }
+      });
+      restart.addEventListener('click', () => {
+        conversationId = null;
+        log.replaceChildren(); log.hidden = true;
+        text.value = ''; text.disabled = false; text.placeholder = firstPlaceholder;
+        sendMsg.disabled = false; restart.hidden = true;
+        status.className = 'hint'; status.textContent = 'Claude asks about anything unclear, then shows the invite for you to send.';
+        text.focus();
       });
       return box;
     }
@@ -823,7 +1070,11 @@
       'email/chase': () => loadChase('email'),
       'linkedin/chase': () => loadChase('linkedin'),
     };
-    document.getElementById('invite-page-form').append(inviteForm({}, { heading: 'New invite', allowAnother: true }));
+    {
+      const holder = document.getElementById('invite-page-form');
+      holder.before(inviteChat({}));
+      holder.append(inviteForm({}, { heading: 'Or fill it in yourself', allowAnother: true }));
+    }
     window.addEventListener('hashchange', showPage);
     showPage();
   </script>

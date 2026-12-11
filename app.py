@@ -7,15 +7,25 @@ override with PORT=...)
 """
 
 import os
+import re
+from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from dotenv import load_dotenv
 
-import chase
-import composer
-import skip_store
-import task_store
-from sources import calendar as gcal
-from sources import gmail
+# Settings such as ANTHROPIC_API_KEY and INVITE_MODEL can live in .env (git-ignored).
+# Values already in the environment (e.g. the launchd plist) win. Load before the
+# app modules, which read their settings at import time. Never print the key.
+load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
+
+from flask import Flask, jsonify, render_template, request  # noqa: E402
+
+import chase  # noqa: E402
+import composer  # noqa: E402
+import invite_assistant  # noqa: E402
+import skip_store  # noqa: E402
+import task_store  # noqa: E402
+from sources import calendar as gcal  # noqa: E402
+from sources import gmail  # noqa: E402
 
 app = Flask(__name__)
 
@@ -197,6 +207,82 @@ def api_calendar_invite_context():
         return jsonify({"error": str(err)}), 400
     except Exception as err:
         app.logger.exception("Invite context failed")
+        return jsonify({"error": f"{type(err).__name__}: {err}"}), 502
+
+
+@app.route("/api/invite/chat", methods=["POST"])
+def api_invite_chat():
+    """One message in the invite chat. Claude asks questions or proposes an invite.
+
+    Body: {"message": str, "conversation_id"?: str, "thread_id"?: str, "task_id"?: str}
+    -> {conversation_id, reply, proposal|null}. Creates nothing.
+    """
+    body = _json_body()
+    if body is None:
+        return jsonify({"error": "Expected a JSON body."}), 415
+    message = body.get("message")
+    if not isinstance(message, str):
+        return jsonify({"error": "message must be a string."}), 400
+    conversation_id = body.get("conversation_id") or None
+    if conversation_id is not None and not (isinstance(conversation_id, str) and re.fullmatch(r"[0-9a-f]{32}", conversation_id)):
+        return jsonify({"error": "Invalid conversation_id."}), 400
+    thread_id = body.get("thread_id") or None
+    if thread_id is not None and not skip_store.is_valid_id(thread_id):
+        return jsonify({"error": "Invalid thread_id."}), 400
+    task_id = body.get("task_id") or None
+    if task_id is not None and not (isinstance(task_id, str) and len(task_id) <= 100):
+        return jsonify({"error": "Invalid task_id."}), 400
+    try:
+        return jsonify(invite_assistant.chat(message, conversation_id, thread_id=thread_id, task_id=task_id))
+    except invite_assistant.InviteChatError as err:
+        return jsonify({"error": str(err)}), 400
+    except gmail.GmailSetupError as err:
+        return jsonify({"error": str(err)}), 400
+    except Exception as err:
+        app.logger.exception("Invite chat failed")
+        return jsonify({"error": f"{type(err).__name__}: {err}"}), 502
+
+
+@app.route("/api/invite/chat/send", methods=["POST"])
+def api_invite_chat_send():
+    """Create the invite agreed in the chat. Only the page's Send button calls this.
+
+    Body: {"conversation_id": str} -> {ok, event_id, html_link, meet_link}
+    """
+    body = _json_body()
+    if body is None:
+        return jsonify({"error": "Expected a JSON body."}), 415
+    conversation_id = body.get("conversation_id")
+    if not (isinstance(conversation_id, str) and re.fullmatch(r"[0-9a-f]{32}", conversation_id)):
+        return jsonify({"error": "Invalid conversation_id."}), 400
+    try:
+        return jsonify(invite_assistant.send(conversation_id))
+    except invite_assistant.InviteChatError as err:
+        return jsonify({"error": str(err)}), 400
+    except gmail.GmailSetupError as err:
+        return jsonify({"error": str(err)}), 400
+    except Exception as err:
+        app.logger.exception("Invite send failed")
+        return jsonify({"error": f"{type(err).__name__}: {err}"}), 502
+
+
+@app.route("/api/calendar/clashes")
+def api_calendar_clashes():
+    """Events overlapping ?start=YYYY-MM-DDTHH:MM&end=... (UK time) -> {clashes: [...]}"""
+    from datetime import datetime as _dt
+    start, end = request.args.get("start", ""), request.args.get("end", "")
+    try:
+        s, e = _dt.strptime(start, "%Y-%m-%dT%H:%M"), _dt.strptime(end, "%Y-%m-%dT%H:%M")
+    except ValueError:
+        return jsonify({"error": "start and end must look like 2026-12-15T14:30."}), 400
+    if not s < e or (e - s).days > 1:
+        return jsonify({"error": "end must be after start, within a day."}), 400
+    try:
+        return jsonify({"clashes": gcal.find_clashes(start, end)})
+    except gmail.GmailSetupError as err:
+        return jsonify({"error": str(err)}), 400
+    except Exception as err:
+        app.logger.exception("Clash check failed")
         return jsonify({"error": f"{type(err).__name__}: {err}"}), 502
 
 

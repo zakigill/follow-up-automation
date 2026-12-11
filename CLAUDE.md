@@ -52,6 +52,11 @@ app.py                Flask server: "/" serves templates/index.html; JSON under 
   POST /api/chase/tasks/done {task_id: "app-..."} -> task_store.complete_task()  (UI confirms first)
   POST /api/compose      {instruction, thread_id?, task_id?} -> composer.compose()  (Claude draft; sends nothing)
   POST /api/drafts       {to, cc, subject, body, thread_id?} -> gmail.create_draft()  (never sends)
+  POST /api/invite/chat {message, conversation_id?, thread_id?, task_id?}
+                         -> invite_assistant.chat()  {conversation_id, reply, proposal|null}
+  POST /api/invite/chat/send {conversation_id} -> invite_assistant.send()
+                         (creates the stored, agreed proposal; only the Send invite button calls it)
+  GET  /api/calendar/clashes?start&end -> calendar.find_clashes()  (live warning on the form)
   GET  /api/calendar/free-slots[?start&end] -> calendar.get_free_slots()  (days[].starts for pickers)
   GET  /api/calendar/invite-context?thread_id|task_id -> composer.invite_context()
                          (suggested title + attendees; no Claude call)
@@ -61,6 +66,15 @@ composer.py           Claude Sonnet 5.5 (claude-sonnet-5-5, effort medium, struc
                       server-side fallbacks "default"). Context: thread text, Scout task, free slots.
                       Style rules mirror the user's `scout-follow-up-email` / `zaki-availability` skills.
                       Recipients are filtered server-side to addresses in the thread/task/instruction.
+invite_assistant.py   Invite chat. Manual tool loop on INVITE_MODEL (env/.env, default
+                      claude-haiku-5-5; sonnet-5-5 adds server-side fallbacks), effort low.
+                      Tools: find_people (gmail.search_people: all mail, any date, includes
+                      you), check_time (calendar.find_clashes), and the turn-ending ask_user /
+                      propose_invite. Proposals are validated server-side (times, <= 8 h, not
+                      past, attendees only from find_people / the user's own messages / the
+                      thread or task) and stored; Claude never creates events. Context: today,
+                      21-day date list, free slots (get_availability(working_days=10)), thread/
+                      task people. Conversations in memory, 2 h TTL.
 chase.py              all_tasks() = Scout tasks (source="scout") + app-added tasks (source="app").
                       Joins them with Gmail: email-channel tasks get `last_thread`
                       (gmail.find_latest_thread on the card's contact_emails/company_domain).
@@ -111,14 +125,20 @@ templates/
                       time it's opened. Email › Owe a reply: grouped by company (Open in Gmail,
                       Skip, Respond). Chase pages: task cards (+ last email for Email), "+ Add
                       task" form, Done on app-added tasks. LinkedIn › Owe a reply: placeholder.
-                      #invite: Calendar invite creator. One shared inviteForm (title, attendees,
-                      start with free-slot buttons, duration, description; confirm() before
-                      creating) is used there, behind "📅 Calendar invite" in Respond
-                      (prefilled from invite-context) and for Claude's proposed invite.
+                      #invite: Calendar invite creator. inviteChat ("Describe the invite": chat
+                      with Claude, 🎤 webkitSpeechRecognition en-GB hidden if unsupported; the
+                      agreed invite appears as a card with "Send invite"). Below it, separate
+                      and not filled by the chat: the manual inviteForm (title, date, start,
+                      end, attendees, description, free-slot buttons, live clash warning;
+                      confirm() before creating). Both are also behind "📅 Calendar invite" in
+                      Respond (chat knows the thread/task; form prefilled from invite-context).
+                      The form is also used for Claude's proposed invite in drafts.
+                      LinkedIn has only Chase (#linkedin/chase); Email has Owe a reply + Chase.
 launchd/              launchd agent plist (always-on service)
 credentials/          OAuth client JSON + token.json (git-ignored, local only)
 data/                 App state: skipped_emails.json, chase_tasks.json (git-ignored)
-requirements.txt      flask, google-auth, google-auth-oauthlib, google-api-python-client
+requirements.txt      flask, google-auth, google-auth-oauthlib, google-api-python-client,
+                      anthropic, python-dotenv
 ```
 
 ## Rules
@@ -133,8 +153,9 @@ requirements.txt      flask, google-auth, google-auth-oauthlib, google-api-pytho
 - Google scopes live in `sources/google_auth.SCOPES`. Adding one means the
   user must run `python -m sources.google_auth` again. Say so when you add
   one. There is deliberately no `gmail.send` scope: the app only makes drafts.
-- Claude credentials come from `ant auth login` (profile in
-  ~/.config/anthropic, readable by the launchd service) or ANTHROPIC_API_KEY.
+- Claude credentials: ANTHROPIC_API_KEY (currently set in the installed launchd
+  plist; app.py also loads a git-ignored .env, which never overrides the
+  environment), else the `ant auth login` profile. Never print or log the key.
 - Anything that sends email or changes the calendar or CRM must be confirmed
   by the user in the UI before it happens.
 - Skips are app-side state only. Never modify Gmail to implement skip/dismiss.

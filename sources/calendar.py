@@ -180,6 +180,53 @@ def create_event(title: str, start_local: str, duration_minutes: int, attendees:
     return {"event_id": ev.get("id"), "html_link": ev.get("htmlLink"), "meet_link": ev.get("hangoutLink")}
 
 
-def get_availability() -> list[dict]:
-    """Free slots for the default window, one dict per day (see get_free_slots)."""
-    return get_free_slots()["days"]
+def get_availability(working_days: int | None = None) -> list[dict]:
+    """Free slots, one dict per day (see get_free_slots).
+
+    Default window: default_window(). With `working_days`, from tomorrow through
+    that many weekdays ahead.
+    """
+    if not working_days:
+        return get_free_slots()["days"]
+    start = datetime.now(TZ).date() + timedelta(days=1)
+    end, counted = start, 0
+    while True:
+        if end.weekday() < 5:
+            counted += 1
+            if counted == working_days:
+                break
+        end += timedelta(days=1)
+    return get_free_slots(start, end)["days"]
+
+
+def find_clashes(start_local: str, end_local: str) -> list[dict]:
+    """Events that overlap [start, end) (UK time "YYYY-MM-DDTHH:MM"), by the same
+    busy rules as get_free_slots (declined, cancelled, solo "Free" and
+    non-absence all-day events don't count). [{title, start, end, all_day}]"""
+    start = datetime.fromisoformat(start_local).replace(tzinfo=TZ)
+    end = datetime.fromisoformat(end_local).replace(tzinfo=TZ)
+    events = _service().events().list(
+        calendarId="primary", timeMin=start.isoformat(), timeMax=end.isoformat(),
+        singleEvents=True, orderBy="startTime", maxResults=50,
+    ).execute().get("items", [])
+    clashes = []
+    for ev in events:
+        etype = ev.get("eventType", "default")
+        title = ev.get("summary", "(no title)")
+        if etype in ("workingLocation", "birthday") or ev.get("status") == "cancelled":
+            continue
+        me = next((a for a in ev.get("attendees", []) if a.get("self")), None)
+        if me and me.get("responseStatus") == "declined":
+            continue
+        if "date" in ev.get("start", {}):
+            if etype == "outOfOffice" or _ABSENCE.search(title):
+                clashes.append({"title": title, "start": ev["start"]["date"], "end": ev["end"]["date"], "all_day": True})
+            continue
+        s, e = _parse(ev["start"]), _parse(ev["end"])
+        if not (s < end and e > start):
+            continue
+        others = [a for a in ev.get("attendees", []) if not a.get("self")]
+        if etype == "outOfOffice" or ev.get("transparency") != "transparent" or others or _ABSENCE.search(title):
+            clashes.append({"title": title, "start": s.strftime("%Y-%m-%dT%H:%M"),
+                            "end": e.strftime("%Y-%m-%dT%H:%M"), "all_day": False})
+    return clashes
